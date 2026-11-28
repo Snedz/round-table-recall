@@ -197,10 +197,11 @@ def _fetch_default(url: str) -> tuple[int | None, str | None, str]:
                 if (
                     response.status_code in (301, 302, 303, 307, 308)
                     and location
-                    and redirects_followed < MAX_REDIRECTS
                 ):
-                    current_url = urljoin(current_url, location)
-                    continue
+                    if redirects_followed < MAX_REDIRECTS:
+                        current_url = urljoin(current_url, location)
+                        continue
+                    return response.status_code, None, ""
                 text = _response_text(response)
                 return response.status_code, response.url or current_url, text
     except (requests.RequestException, ValueError):
@@ -208,10 +209,10 @@ def _fetch_default(url: str) -> tuple[int | None, str | None, str]:
     return None, None, ""
 
 
-def _status(http_status: int | None) -> str:
+def _status(http_status: int | None, *, redirect_exhausted: bool = False) -> str:
     if http_status is None:
         return "unreachable"
-    if 200 <= http_status <= 399:
+    if 200 <= http_status <= 399 and not redirect_exhausted:
         return "ok"
     if http_status in (404, 410):
         return "dead"
@@ -229,7 +230,18 @@ def _check_with_text(url: str, fetch: Fetch) -> tuple[Check, str]:
         http_status, final_url, text = fetch(url)
     except requests.RequestException:
         http_status, final_url, text = None, None, ""
-    return Check(url, _status(http_status), http_status, final_url, None), text or ""
+    redirect_exhausted = (
+        http_status is not None
+        and 300 <= http_status <= 399
+        and final_url is None
+    )
+    return Check(
+        url,
+        _status(http_status, redirect_exhausted=redirect_exhausted),
+        http_status,
+        final_url,
+        None,
+    ), text or ""
 
 
 def check_url(url: str, fetch: Fetch = _fetch_default) -> Check:

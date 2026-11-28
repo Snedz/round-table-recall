@@ -220,6 +220,32 @@ def test_default_fetch_rejects_private_addresses_and_redirect_targets(monkeypatc
     assert len(requests_made) == audit_module.MAX_REDIRECTS + 1
 
 
+def test_default_fetch_redirect_limit_is_an_error(monkeypatch):
+    requests_made = []
+    monkeypatch.setattr(
+        audit_module.socket,
+        "getaddrinfo",
+        lambda _host, port, type: [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))
+        ],
+    )
+    monkeypatch.setattr(
+        audit_module.requests,
+        "get",
+        lambda url, **_kwargs: (
+            requests_made.append(url)
+            or _Response(302, url, {"Location": f"/hop{len(requests_made)}"})
+        ),
+    )
+
+    check = check_url("https://public.example/start")
+
+    assert check.status == "error"
+    assert check.http_status == 302
+    assert check.final_url is None
+    assert len(requests_made) == audit_module.MAX_REDIRECTS + 1
+
+
 def test_default_fetch_decodes_unknown_charset_and_utf8_quotes(monkeypatch, tmp_path):
     def public_addresses(_host, port, type):
         return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))]
