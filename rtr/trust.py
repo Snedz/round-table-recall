@@ -38,6 +38,7 @@ class AuditFlag:
     domain: str
     ok: int
     dead: int
+    dead_urls: int
     ci_high: float
 
 
@@ -144,9 +145,10 @@ def audit_distrusted(
             continue
         domain = row.get("domain")
         ok, dead, ci_high = row.get("ok"), row.get("dead"), row.get("ci_high")
+        dead_urls = row.get("dead_urls", dead)
         if not isinstance(domain, str) or not domain or ci_high is None:
             continue
-        if isinstance(ok, bool) or isinstance(dead, bool):
+        if isinstance(ok, bool) or isinstance(dead, bool) or isinstance(dead_urls, bool):
             continue
         if isinstance(ok, int):
             ok_count = ok
@@ -160,7 +162,15 @@ def audit_distrusted(
             dead_count = int(dead)
         else:
             continue
+        if isinstance(dead_urls, int):
+            dead_urls_count = dead_urls
+        elif isinstance(dead_urls, float) and math.isfinite(dead_urls) and dead_urls.is_integer():
+            dead_urls_count = int(dead_urls)
+        else:
+            continue
         if ok_count < 0 or dead_count < 0:
+            continue
+        if dead_urls_count < 0:
             continue
         if isinstance(ci_high, bool) or not isinstance(ci_high, (int, float)):
             continue
@@ -170,8 +180,8 @@ def audit_distrusted(
             continue
         if not math.isfinite(ci_high_value):
             continue
-        if dead_count >= min_dead and ci_high_value < max_ci_high:
-            flags.append(AuditFlag(domain, ok_count, dead_count, ci_high_value))
+        if dead_urls_count >= min_dead and ci_high_value < max_ci_high:
+            flags.append(AuditFlag(domain, ok_count, dead_count, dead_urls_count, ci_high_value))
     return sorted(flags, key=lambda flag: (flag.ci_high, flag.domain))
 
 

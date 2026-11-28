@@ -22,6 +22,7 @@ from rtr.audit import (
     ledger_csv,
     render_audit_page,
 )
+from rtr.trust import AuditFlag, audit_distrusted
 from rtr.web import render_static
 
 
@@ -906,6 +907,31 @@ def test_domain_ledger_counts_all_rows_and_uses_resolved_wilson_denominator():
     assert [row["domain"] for row in filtered] == ["blocked.example", "example.com"]
 
 
+def test_domain_ledger_and_trust_use_distinct_dead_urls():
+    repeated_url = "https://one.example/dead"
+    one_url = domain_ledger([
+        {"domain": "one.example", "url": repeated_url, "status": "dead"}
+        for _ in range(4)
+    ])[0]
+    assert (one_url["dead"], one_url["dead_urls"]) == (4, 1)
+    assert audit_distrusted([one_url]) == []
+
+    two_urls = domain_ledger([
+        {"domain": "two.example", "url": url, "status": "dead"}
+        for url in ("https://two.example/a", "https://two.example/a",
+                    "https://two.example/b", "https://two.example/b")
+    ])[0]
+    assert (two_urls["dead"], two_urls["dead_urls"]) == (4, 2)
+    assert audit_distrusted([two_urls]) == [
+        AuditFlag("two.example", 0, 4, 2, two_urls["ci_high"])
+    ]
+
+    legacy = {"domain": "legacy.example", "ok": 0, "dead": 2, "ci_high": 0.1}
+    assert audit_distrusted([legacy]) == [
+        AuditFlag("legacy.example", 0, 2, 2, 0.1)
+    ]
+
+
 def test_ledger_csv_escapes_formula_prefixes_in_string_cells():
     values = ["=1+1", "+1", "-1", "@SUM(A1:A2)", "\t=1", "\r=1"]
     rows = [{"domain": value, "n": -1} for value in values]
@@ -964,7 +990,7 @@ def test_cli_audit_offline_then_writes_csv_and_json_ledgers(tmp_path):
     with csv_file.open(newline="", encoding="utf-8") as handle:
         header = next(csv.reader(handle))
     assert header == [
-        "domain", "n", "ok", "dead", "blocked", "error", "unreachable", "unchecked",
+        "domain", "n", "ok", "dead", "dead_urls", "blocked", "error", "unreachable", "unchecked",
         "resolvable_rate", "ci_low", "ci_high", "quotes_checked", "quotes_found",
     ]
 

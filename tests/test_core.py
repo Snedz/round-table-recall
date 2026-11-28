@@ -46,6 +46,8 @@ def test_audit_distrusted_thresholds_malformed_rows_and_sorting():
         {"domain": "missing-dead.example", "ok": 0, "ci_high": 0.1},
         {"domain": "string-count.example", "ok": "4", "dead": 2, "ci_high": 0.1},
         {"domain": "bool-count.example", "ok": True, "dead": 2, "ci_high": 0.1},
+        {"domain": "bool-dead-urls.example", "ok": 0, "dead": 3, "dead_urls": True, "ci_high": 0.1},
+        {"domain": "string-dead-urls.example", "ok": 0, "dead": 3, "dead_urls": "3", "ci_high": 0.1},
         {"domain": "bool-ci.example", "ok": 0, "dead": 2, "ci_high": False},
         {"domain": "string-ci.example", "ok": 0, "dead": 2, "ci_high": "0.1"},
         {"domain": True, "ok": 0, "dead": 2, "ci_high": 0.1},
@@ -56,9 +58,9 @@ def test_audit_distrusted_thresholds_malformed_rows_and_sorting():
     flags = trust.audit_distrusted(ledger)
 
     assert flags == [
-        trust.AuditFlag("a.example", 5, 2, 0.1),
-        trust.AuditFlag("b.example", 5, 2, 0.1),
-        trust.AuditFlag("z.example", 4, 3, 0.2),
+        trust.AuditFlag("a.example", 5, 2, 2, 0.1),
+        trust.AuditFlag("b.example", 5, 2, 2, 0.1),
+        trust.AuditFlag("z.example", 4, 3, 3, 0.2),
     ]
     with pytest.raises(FrozenInstanceError):
         flags[0].domain = "changed.example"
