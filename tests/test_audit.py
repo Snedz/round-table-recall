@@ -83,6 +83,17 @@ def test_link_and_bare_urls_preserve_balanced_parentheses():
     ]
 
 
+def test_bare_url_strips_trailing_backtick():
+    citations = extract_citations(
+        "`https://snedz.github.io/bondgate/demo/`",
+        "inline-code.md",
+    )
+
+    assert [citation.url for citation in citations] == [
+        "https://snedz.github.io/bondgate/demo/",
+    ]
+
+
 def test_maps_http_statuses_and_network_failures():
     cases = [
         (200, "ok"),

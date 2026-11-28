@@ -101,7 +101,7 @@ def extract_citations(text: str, file: str) -> list[Citation]:
         for match in _URL_RE.finditer(line):
             if any(start <= match.start() < end for start, end in protected):
                 continue
-            url = match.group(0).rstrip(".,;:]>\"'")
+            url = match.group(0).rstrip(".,;:]>\"'`")
             while url.endswith(")") and url.count(")") > url.count("("):
                 url = url[:-1]
             if url:
