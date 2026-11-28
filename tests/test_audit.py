@@ -94,6 +94,14 @@ def test_bare_url_strips_trailing_backtick():
     ]
 
 
+def test_readme_documents_private_github_links_as_an_upper_bound():
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+
+    assert "Unauthenticated GitHub requests return 404—not 401/403—for private repositories." in readme
+    assert "Treat the `github.com` dead rate as an upper bound until authenticated checks" in readme
+    assert "exist in M2." in readme
+
+
 def test_maps_http_statuses_and_network_failures():
     cases = [
         (200, "ok"),

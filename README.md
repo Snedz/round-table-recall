@@ -139,6 +139,10 @@ rate uses only `ok` and `dead`; the other statuses are excluded from its
 denominator. `n` and `--min-n` count all citation rows for the domain, including
 blocked, error, unreachable, and unchecked rows.
 
+Unauthenticated GitHub requests return 404—not 401/403—for private repositories.
+Treat the `github.com` dead rate as an upper bound until authenticated checks
+exist in M2.
+
 This source-reliability ledger is separate from the Walrus trust ledger. An
 `ok` result means only that the link resolves, not that the source supports its
 claim. Quote checks are M1's only support signal; claim-support grading by the
