@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+import socket
 import subprocess
 import sys
 from io import StringIO
@@ -9,7 +10,26 @@ from pathlib import Path
 import pytest
 import requests
 
+import rtr.audit as audit_module
 from rtr.audit import audit, audit_summary, check_url, domain_ledger, extract_citations, ledger_csv
+
+
+class _Response:
+    def __init__(self, status_code, url, headers=None, content=b""):
+        self.status_code = status_code
+        self.url = url
+        self.headers = headers or {}
+        self.content = content
+        self.encoding = "utf-8"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def iter_content(self, chunk_size):
+        yield self.content
 
 
 def test_extracts_markdown_and_bare_urls_with_clean_claims_and_quotes():
@@ -63,6 +83,49 @@ def test_maps_http_statuses_and_network_failures():
     assert unreachable.status == "unreachable"
     assert unreachable.http_status is None
     assert unreachable.final_url is None
+
+
+def test_default_fetch_rejects_private_addresses_and_redirect_targets(monkeypatch):
+    def address_info(address, port):
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))]
+
+    requests_made = []
+
+    def getaddrinfo(host, port, type):
+        if host == "private.example":
+            return address_info("127.0.0.1", port)
+        return address_info("93.184.216.34", port)
+
+    def get(url, **kwargs):
+        requests_made.append((url, kwargs))
+        return _Response(302, url, {"Location": "http://private.example/secret"})
+
+    monkeypatch.setattr(audit_module.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(audit_module.requests, "get", get)
+
+    assert audit_module._fetch_default("http://private.example/") == (None, None, "")
+    assert requests_made == []
+
+    assert audit_module._fetch_default("https://public.example/start") == (None, None, "")
+    assert [url for url, _kwargs in requests_made] == ["https://public.example/start"]
+    assert requests_made[0][1]["allow_redirects"] is False
+
+    requests_made.clear()
+    monkeypatch.setattr(
+        audit_module.socket,
+        "getaddrinfo",
+        lambda _host, port, type: address_info("93.184.216.34", port),
+    )
+    monkeypatch.setattr(
+        audit_module.requests,
+        "get",
+        lambda url, **_kwargs: (
+            requests_made.append(url)
+            or _Response(302, url, {"Location": f"/hop{len(requests_made)}"})
+        ),
+    )
+    assert audit_module._fetch_default("https://public.example/start")[0] == 302
+    assert len(requests_made) == audit_module.MAX_REDIRECTS + 1
 
 
 def test_quote_check_strips_html_unescapes_entities_and_handles_missing_text(tmp_path):

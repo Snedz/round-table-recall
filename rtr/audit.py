@@ -5,13 +5,16 @@ from __future__ import annotations
 import csv
 import hashlib
 import html
+import ipaddress
 import json
 import re
+import socket
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
@@ -19,6 +22,7 @@ from .roundtable import domain
 
 USER_AGENT = "round-table-recall-audit/0.1 (+https://github.com/Snedz/round-table-recall)"
 MAX_BODY_BYTES = 2 * 1024 * 1024
+MAX_REDIRECTS = 5
 STATUSES = ("ok", "dead", "blocked", "error", "unreachable", "unchecked")
 _LINK_RE = re.compile(r"(!?)\[([^\]]+)\]\((https?://[^)\s]+)\)")
 _AUTOLINK_RE = re.compile(r"<https?://[^>]+>")
@@ -121,27 +125,68 @@ def extract_citations(text: str, file: str) -> list[Citation]:
     return [citation for _, _, citation in citations]
 
 
-def _fetch_default(url: str) -> tuple[int | None, str | None, str]:
+def _public_http_url(url: str) -> bool:
     try:
-        with requests.get(
-            url,
-            timeout=15,
-            allow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
-            stream=True,
-        ) as response:
-            body = bytearray()
-            for chunk in response.iter_content(chunk_size=64 * 1024):
-                if not chunk:
+        parsed = urlsplit(url)
+        scheme = parsed.scheme.lower()
+        hostname = parsed.hostname
+        if scheme not in ("http", "https") or not hostname:
+            return False
+        port = parsed.port or (443 if scheme == "https" else 80)
+        addresses = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        if not addresses:
+            return False
+        for address_info in addresses:
+            address = ipaddress.ip_address(address_info[4][0].split("%", 1)[0])
+            if (
+                address.is_private
+                or address.is_loopback
+                or address.is_link_local
+                or address.is_reserved
+                or address.is_multicast
+                or address.is_unspecified
+                or not address.is_global
+            ):
+                return False
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def _fetch_default(url: str) -> tuple[int | None, str | None, str]:
+    current_url = url
+    try:
+        for redirects_followed in range(MAX_REDIRECTS + 1):
+            if not _public_http_url(current_url):
+                return None, None, ""
+            with requests.get(
+                current_url,
+                timeout=15,
+                allow_redirects=False,
+                headers={"User-Agent": USER_AGENT},
+                stream=True,
+            ) as response:
+                location = response.headers.get("Location")
+                if (
+                    response.status_code in (301, 302, 303, 307, 308)
+                    and location
+                    and redirects_followed < MAX_REDIRECTS
+                ):
+                    current_url = urljoin(current_url, location)
                     continue
-                remaining = MAX_BODY_BYTES - len(body)
-                body.extend(chunk[:remaining])
-                if len(body) >= MAX_BODY_BYTES:
-                    break
-            text = bytes(body).decode(response.encoding or "utf-8", errors="replace")
-            return response.status_code, response.url, text
-    except requests.RequestException:
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if not chunk:
+                        continue
+                    remaining = MAX_BODY_BYTES - len(body)
+                    body.extend(chunk[:remaining])
+                    if len(body) >= MAX_BODY_BYTES:
+                        break
+                text = bytes(body).decode(response.encoding or "utf-8", errors="replace")
+                return response.status_code, response.url or current_url, text
+    except (requests.RequestException, ValueError):
         return None, None, ""
+    return None, None, ""
 
 
 def _status(http_status: int | None) -> str:
