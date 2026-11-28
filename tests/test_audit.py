@@ -111,6 +111,16 @@ def test_extracts_autolinks_without_angle_brackets_and_deduplicates():
     ]
 
 
+def test_angle_bracket_markdown_images_are_not_citations():
+    citations = extract_citations(
+        "![Logo](<https://example.org/logo.png>)\n"
+        "[text](<https://example.org/text>)",
+        "angle-links.md",
+    )
+
+    assert [citation.url for citation in citations] == ["https://example.org/text"]
+
+
 def test_link_and_bare_urls_preserve_balanced_parentheses():
     citations = extract_citations(
         "[Handicap](https://en.wikipedia.org/wiki/Handicap_(golf))\n"

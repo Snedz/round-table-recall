@@ -24,7 +24,10 @@ USER_AGENT = "round-table-recall-audit/0.1 (+https://github.com/Snedz/round-tabl
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 5
 STATUSES = ("ok", "dead", "blocked", "error", "unreachable", "unchecked")
-_LINK_RE = re.compile(r"(!?)\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))*)\)")
+_LINK_URL = r"https?://(?:[^()<>\s]|\([^()<>\s]*\))*"
+_LINK_RE = re.compile(
+    rf"(?P<image>!)?\[(?P<label>[^\]]+)\]\((?:<(?P<angle>{_LINK_URL})>|(?P<plain>{_LINK_URL}))\)"
+)
 _AUTOLINK_RE = re.compile(r"<https?://[^>]+>")
 _URL_RE = re.compile(r"https?://[^\s<>]+")
 _QUOTE_RE = re.compile(r'"([^"]+)"|“([^”]+)”')
@@ -90,14 +93,19 @@ def extract_citations(text: str, file: str) -> list[Citation]:
 
         links = list(_LINK_RE.finditer(line))
         autolinks = list(_AUTOLINK_RE.finditer(line))
-        protected = [(match.start(), match.end()) for match in links]
+        link_protected = [(match.start(), match.end()) for match in links]
+        protected = list(link_protected)
         protected.extend((match.start(), match.end()) for match in autolinks)
         found: list[tuple[int, str]] = [
-            (match.start(), match.group(3))
+            (match.start(), match.group("angle") or match.group("plain"))
             for match in links
-            if not match.group(1)
+            if not match.group("image")
         ]
-        found.extend((match.start() + 1, match.group(0)[1:-1]) for match in autolinks)
+        found.extend(
+            (match.start() + 1, match.group(0)[1:-1])
+            for match in autolinks
+            if not any(start <= match.start() < end for start, end in link_protected)
+        )
         for match in _URL_RE.finditer(line):
             if any(start <= match.start() < end for start, end in protected):
                 continue
