@@ -135,6 +135,19 @@ def test_link_and_bare_urls_preserve_balanced_parentheses():
     ]
 
 
+def test_bare_url_repeats_punctuation_and_unmatched_parenthesis_stripping():
+    citations = extract_citations(
+        "(https://example.org/article.)\n"
+        "https://example.org/path_(golf).",
+        "trailing-punctuation.md",
+    )
+
+    assert [citation.url for citation in citations] == [
+        "https://example.org/article",
+        "https://example.org/path_(golf)",
+    ]
+
+
 def test_bare_url_strips_trailing_backtick():
     citations = extract_citations(
         "`https://snedz.github.io/bondgate/demo/`",
