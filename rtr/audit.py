@@ -250,14 +250,15 @@ def _checked_at(value: str | datetime | Callable[[], str | datetime] | None) -> 
     return str(timestamp)
 
 
-def _read_cached(cache: Path, record: dict) -> tuple[Check, str]:
+def _read_cached(cache: Path, record: dict) -> tuple[Check, str] | None:
     text = ""
     digest = record.get("text_sha256")
-    if digest:
-        try:
-            text = (_cache_path(cache) / f"{digest}.txt").read_text(encoding="utf-8")
-        except FileNotFoundError:
-            pass
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        return None
+    try:
+        text = (_cache_path(cache) / f"{digest}.txt").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        pass
     return Check(
         url=record["url"],
         status=record["status"],
@@ -299,13 +300,15 @@ def audit(
         if citation.url not in checks:
             cached = cache_records.get(citation.url)
             if cache_file and cached is not None:
-                checks[citation.url] = _read_cached(cache_file, cached)
-            elif offline:
+                cached_result = _read_cached(cache_file, cached)
+                if cached_result is not None:
+                    checks[citation.url] = cached_result
+            if citation.url not in checks and offline:
                 checks[citation.url] = (
                     Check(citation.url, "unchecked", None, None, None),
                     "",
                 )
-            else:
+            elif citation.url not in checks:
                 check, fetched_text = _check_with_text(citation.url, fetcher)
                 normalized = _normalise_text(fetched_text)
                 checks[citation.url] = (check, normalized)

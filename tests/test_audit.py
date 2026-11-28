@@ -193,6 +193,34 @@ def test_cache_reuses_one_fetch_and_offline_marks_uncached_urls_unchecked(tmp_pa
     assert offline[0]["http_status"] is None
 
 
+def test_invalid_cache_digest_is_treated_as_uncached(tmp_path):
+    source = tmp_path / "source.md"
+    source.write_text("[cached](https://cache-invalid.example)", encoding="utf-8")
+    cache = tmp_path / "checks.jsonl"
+    url = "https://cache-invalid.example"
+    cache.write_text(
+        json.dumps({
+            "url": url,
+            "status": "ok",
+            "http_status": 200,
+            "final_url": url,
+            "text_sha256": "../outside",
+            "checked_at": "2026-01-02T03:04:05Z",
+        }) + "\n",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def fetch(requested_url):
+        calls.append(requested_url)
+        return 404, requested_url, ""
+
+    rows = audit([source], fetch=fetch, cache=cache)
+
+    assert calls == [url]
+    assert rows[0]["status"] == "dead"
+
+
 def test_domain_ledger_counts_all_rows_and_uses_resolved_wilson_denominator():
     rows = (
         [{"domain": "example.com", "status": "ok", "quote_found": True} for _ in range(8)]
