@@ -3,12 +3,13 @@ import hashlib
 import json
 import subprocess
 import sys
+from io import StringIO
 from pathlib import Path
 
 import pytest
 import requests
 
-from rtr.audit import audit, audit_summary, check_url, domain_ledger, extract_citations
+from rtr.audit import audit, audit_summary, check_url, domain_ledger, extract_citations, ledger_csv
 
 
 def test_extracts_markdown_and_bare_urls_with_clean_claims_and_quotes():
@@ -151,6 +152,15 @@ def test_domain_ledger_counts_all_rows_and_uses_resolved_wilson_denominator():
 
     filtered = domain_ledger(rows, min_n=2)
     assert [row["domain"] for row in filtered] == ["blocked.example", "example.com"]
+
+
+def test_ledger_csv_escapes_formula_prefixes_in_string_cells():
+    values = ["=1+1", "+1", "-1", "@SUM(A1:A2)", "\t=1", "\r=1"]
+    rows = [{"domain": value, "n": -1} for value in values]
+    parsed = list(csv.DictReader(StringIO(ledger_csv(rows), newline="")))
+
+    assert [row["domain"] for row in parsed] == ["'" + value for value in values]
+    assert [row["n"] for row in parsed] == ["-1"] * len(values)
 
 
 def test_cli_audit_offline_then_writes_csv_and_json_ledgers(tmp_path):

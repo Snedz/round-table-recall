@@ -368,7 +368,15 @@ def ledger_csv(ledger: list[dict]) -> str:
     output = StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=LEDGER_FIELDS, lineterminator="\n")
     writer.writeheader()
-    writer.writerows(ledger)
+    writer.writerows(
+        {
+            key: "'" + value
+            if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r"))
+            else value
+            for key, value in row.items()
+        }
+        for row in ledger
+    )
     return output.getvalue()
 
 
