@@ -162,14 +162,22 @@ def _public_http_url(url: str) -> bool:
 
 
 def _response_text(response) -> str:
-    body = response.content[:MAX_BODY_BYTES]
+    body = bytearray()
+    for chunk in response.iter_content(chunk_size=64 * 1024):
+        if not chunk:
+            continue
+        remaining = MAX_BODY_BYTES - len(body)
+        body.extend(chunk[:remaining])
+        if len(body) >= MAX_BODY_BYTES:
+            break
     content_type = response.headers.get("Content-Type", "")
     charset_match = re.search(r"charset\s*=\s*[\"']?([^;\"'\s]+)", content_type, re.IGNORECASE)
     charset = charset_match.group(1) if charset_match else "utf-8"
+    content = bytes(body)
     try:
-        return body.decode(charset, errors="replace")
+        return content.decode(charset, errors="replace")
     except LookupError:
-        return body.decode("utf-8", errors="replace")
+        return content.decode("utf-8", errors="replace")
 
 
 def _fetch_default(url: str) -> tuple[int | None, str | None, str]:

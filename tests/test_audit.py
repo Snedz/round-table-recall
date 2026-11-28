@@ -34,6 +34,28 @@ class _Response:
         yield self.content
 
 
+class _StreamingResponse:
+    def __init__(self, url, body):
+        self.status_code = 200
+        self.url = url
+        self.headers = {"Content-Type": "text/plain; charset=utf-8"}
+        self.body = body
+
+    @property
+    def content(self):
+        raise AssertionError("response.content must not be accessed")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def iter_content(self, chunk_size):
+        assert chunk_size == 64 * 1024
+        yield self.body
+
+
 def test_extracts_markdown_and_bare_urls_with_clean_claims_and_quotes():
     text = """- **A source claim** [report](https://www.example.com/report) https://bare.example/path, and [duplicate](https://www.example.com/report)
 | **Table claim** | [table](https://table.example/ref) | `code` | “This quoted statement has at least twenty characters.” |
@@ -242,6 +264,30 @@ def test_default_fetch_decodes_unknown_charset_and_utf8_quotes(monkeypatch, tmp_
 
     large_response = audit_module._fetch_default("https://charset.example/large")
     assert len(large_response[2].encode("utf-8")) == audit_module.MAX_BODY_BYTES
+
+
+def test_default_fetch_streams_only_the_body_limit(monkeypatch):
+    url = "https://streaming.example/"
+    response = _StreamingResponse(url, b"a" * (3 * 1024 * 1024))
+
+    monkeypatch.setattr(
+        audit_module.socket,
+        "getaddrinfo",
+        lambda _host, port, type: [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))
+        ],
+    )
+    monkeypatch.setattr(
+        audit_module.requests,
+        "get",
+        lambda _url, **_kwargs: response,
+    )
+
+    status, final_url, text = audit_module._fetch_default(url)
+
+    assert status == 200
+    assert final_url == url
+    assert len(text.encode("utf-8")) == audit_module.MAX_BODY_BYTES
 
 
 def test_quote_check_strips_html_unescapes_entities_and_handles_missing_text(tmp_path):
