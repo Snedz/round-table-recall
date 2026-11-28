@@ -24,9 +24,26 @@ def build_memory(backend: str):
     return MirroredMemory(WalrusMemory.from_config(), mirror)
 
 
-def build_table(backend: str) -> RoundTable:
+def build_table(backend: str, audit_ledger: list[dict] | None = None) -> RoundTable:
     seats, critic = default_seats()
-    return RoundTable(seats, critic, build_memory(backend))
+    return RoundTable(seats, critic, build_memory(backend), audit_ledger=audit_ledger)
+
+
+def _load_audit_ledger(path: str | None) -> tuple[list[dict] | None, int]:
+    if path is None:
+        return None, 0
+    try:
+        ledger = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as e:
+        print(f"cannot read audit ledger {path}: {e}", file=sys.stderr)
+        return None, 2
+    except (json.JSONDecodeError, UnicodeError) as e:
+        print(f"invalid audit ledger JSON in {path}: {e}", file=sys.stderr)
+        return None, 2
+    if not isinstance(ledger, list):
+        print(f"invalid audit ledger {path}: expected a JSON list", file=sys.stderr)
+        return None, 2
+    return ledger, 0
 
 
 def _log(text: str, log: Path | None) -> None:
@@ -48,7 +65,10 @@ def _blob_count() -> int | None:
 
 
 def cmd_ask(args) -> int:
-    table = build_table(args.memory)
+    audit_ledger, error = _load_audit_ledger(args.audit_ledger)
+    if error:
+        return error
+    table = build_table(args.memory, audit_ledger=audit_ledger)
     log = Path(args.log) if args.log else None
     qs = args.question or PUBLIC_QUESTIONS[: args.n]
     for q in qs:
@@ -70,6 +90,9 @@ def cmd_ask(args) -> int:
 
 
 def cmd_trust(args) -> int:
+    audit_ledger, error = _load_audit_ledger(args.audit_ledger)
+    if error:
+        return error
     recs = build_memory(args.memory).recall(limit=100)
     snap = trust.latest_snapshot(recs)
     print(f"{len(recs)} memories recalled"
@@ -79,6 +102,14 @@ def cmd_trust(args) -> int:
     print(tracks_text("MODELS (route that actually answered)", trust.model_tracks(recs)))
     print(tracks_text("SOURCES", trust.source_tracks(recs)))
     print(history_text(trust.history(recs)))
+    print("AUDIT-FLAGGED SOURCES")
+    flags = trust.audit_distrusted(audit_ledger or [])
+    if flags:
+        for flag in flags:
+            print(f"  {flag.domain}: {flag.dead}/{flag.ok + flag.dead} dead "
+                  f"(CI high {flag.ci_high:.3f})")
+    else:
+        print("  (none)")
     return 0
 
 
@@ -255,8 +286,11 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("question", nargs="*")
     a.add_argument("-n", type=int, default=1, help="number of built-in public questions when none given")
     a.add_argument("--log", help="append the transcript to this file")
+    a.add_argument("--audit-ledger", help="local domain-ledger JSON from `audit-ledger --out x.json`")
     a.set_defaults(fn=cmd_ask)
-    sub.add_parser("trust", help="show remembered track records").set_defaults(fn=cmd_trust)
+    t = sub.add_parser("trust", help="show remembered track records")
+    t.add_argument("--audit-ledger", help="local domain-ledger JSON from `audit-ledger --out x.json`")
+    t.set_defaults(fn=cmd_trust)
     sub.add_parser("proof", help="read the MemWal account and blobs via Tatum").set_defaults(fn=cmd_proof)
     am = sub.add_parser("amnesia", help="forget the local copy: rebuild the ledger from Walrus, check blobs via Tatum")
     am.add_argument("--mirror", help="local mirror to compare against (default: the state dir's jsonl)")

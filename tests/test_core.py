@@ -1,5 +1,6 @@
 import json
 import random
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -29,6 +30,38 @@ def test_trust_prior_and_weights():
     w = trust.seat_weights(recs, ["good", "bad", "new"])
     assert w["new"] == 1.0
     assert w["good"] > 1.5 and w["bad"] < 0.5
+
+
+def test_audit_distrusted_thresholds_malformed_rows_and_sorting():
+    ledger = [
+        {"domain": "z.example", "ok": 4, "dead": 3, "ci_high": 0.2},
+        {"domain": "b.example", "ok": 5, "dead": 2, "ci_high": 0.1},
+        {"domain": "a.example", "ok": 5, "dead": 2, "ci_high": 0.1},
+        {"domain": "boundary.example", "ok": 4, "dead": 2, "ci_high": 0.5},
+        {"domain": "one-dead.example", "ok": 4, "dead": 1, "ci_high": 0.1},
+        {"domain": "no-ci.example", "ok": 0, "dead": 2, "ci_high": None},
+        {"domain": "missing.example", "ok": 0, "dead": 2},
+        {"ok": 0, "dead": 2, "ci_high": 0.1},
+        {"domain": "missing-ok.example", "dead": 2, "ci_high": 0.1},
+        {"domain": "missing-dead.example", "ok": 0, "ci_high": 0.1},
+        {"domain": "string-count.example", "ok": "4", "dead": 2, "ci_high": 0.1},
+        {"domain": "bool-count.example", "ok": True, "dead": 2, "ci_high": 0.1},
+        {"domain": "bool-ci.example", "ok": 0, "dead": 2, "ci_high": False},
+        {"domain": "string-ci.example", "ok": 0, "dead": 2, "ci_high": "0.1"},
+        {"domain": True, "ok": 0, "dead": 2, "ci_high": 0.1},
+        {"domain": "fractional-count.example", "ok": 1.5, "dead": 2, "ci_high": 0.1},
+        None,
+    ]
+
+    flags = trust.audit_distrusted(ledger)
+
+    assert flags == [
+        trust.AuditFlag("a.example", 5, 2, 0.1),
+        trust.AuditFlag("b.example", 5, 2, 0.1),
+        trust.AuditFlag("z.example", 4, 3, 0.2),
+    ]
+    with pytest.raises(FrozenInstanceError):
+        flags[0].domain = "changed.example"
 
 
 def test_seat_failover_records_route():
@@ -76,6 +109,132 @@ def test_round_table_learns_across_runs(tmp_path):
     assert r2.weights_before["good"] > 1.0 > r2.weights_before["bad"]  # memory changed the next run
     kinds = [r["kind"] for r in mem.recall()]
     assert kinds.count("seat_score") == 4 and "source_score" in kinds and "run" in kinds
+
+
+def test_audit_plan_note_and_effects_only_list_new_domains(tmp_path):
+    records = [{"kind": "source_score", "domain": "shared.example", "score": 0, "ts": 1.0}]
+    audit_ledger = [
+        {"domain": "shared.example", "ok": 0, "dead": 3, "ci_high": 0.2},
+        {"domain": "audit.example", "ok": 1, "dead": 2, "ci_high": 0.3},
+    ]
+    table = RoundTable(
+        [Seat("s", [Route("nim", "good")])],
+        Seat("critic", [Route("nim", "critic")]),
+        JsonlMemory(tmp_path / "audit-test.jsonl"),
+        audit_ledger=audit_ledger,
+    )
+
+    _, note, effects = table.plan(records)
+
+    assert note.count("shared.example") == 1
+    assert "shared.example (mean" in note
+    assert "Citation audits found most links on these domains dead. Do NOT cite them: audit.example (2/3)." in note
+    assert any("told every seat to avoid 1 low-trust domains: shared.example" == effect for effect in effects)
+    assert any("told every seat to avoid 1 audit-flagged domains: audit.example" == effect for effect in effects)
+
+
+def test_audit_flagged_sources_are_stripped_before_critic_prompt(tmp_path):
+    critic_prompts = []
+
+    def chat(route, messages, max_tokens, timeout):
+        prompt = messages[-1]["content"]
+        if route.model == "critic":
+            critic_prompts.append(prompt)
+            return '{"scores": {"A": 8}, "sources": {}, "best": "A", "why": "ok"}'
+        return json.dumps({
+            "answer": "A sufficiently long answer for this test.",
+            "sources": ["https://audit.example/claim"],
+        })
+
+    memory = JsonlMemory(tmp_path / "audit-strip-test.jsonl")
+    table = RoundTable(
+        [Seat("s", [Route("nim", "answer")])],
+        Seat("critic", [Route("nim", "critic")]),
+        memory,
+        chat=chat,
+        rng=random.Random(0),
+        audit_ledger=[{"domain": "audit.example", "ok": 0, "dead": 2, "ci_high": 0.2}],
+    )
+
+    result = table.run("A test question?")
+
+    assert result.seats[0].sources == []
+    assert "audit.example" not in critic_prompts[0]
+    assert "Sources: none" in critic_prompts[0]
+    assert any("low-trust sources cited anyway, removed before grading: s: audit.example" == effect
+               for effect in result.effects)
+    assert "audit.example" not in json.dumps(memory.recall())
+
+
+def test_no_audit_ledger_matches_explicit_none_for_plan_and_run(monkeypatch):
+    class Memory:
+        name = "test"
+
+        def recall(self, query="", limit=100):
+            return []
+
+        def remember(self, records):
+            return []
+
+    monkeypatch.setattr("rtr.roundtable.now", lambda: 100.0)
+    seats_a = [Seat("good", [Route("nim", "good")]), Seat("bad", [Route("nim", "bad")])]
+    seats_b = [Seat("good", [Route("nim", "good")]), Seat("bad", [Route("nim", "bad")])]
+    table_default = RoundTable(seats_a, Seat("critic", [Route("nim", "critic")]), Memory(),
+                               chat=_fake_chat, rng=random.Random(0))
+    table_none = RoundTable(seats_b, Seat("critic", [Route("nim", "critic")]), Memory(),
+                            chat=_fake_chat, rng=random.Random(0), audit_ledger=None)
+
+    assert table_default.plan([]) == table_none.plan([])
+    default_result = table_default.run("What is the capital of Australia?")
+    none_result = table_none.run("What is the capital of Australia?")
+    for result in (default_result, none_result):
+        for seat in result.seats:
+            seat.latency_s = 0.0
+    assert default_result == none_result
+
+
+def test_memory_writes_are_identical_with_and_without_audit_ledger(monkeypatch):
+    class Memory:
+        name = "test"
+
+        def __init__(self):
+            self.writes = []
+
+        def recall(self, query="", limit=100):
+            return []
+
+        def remember(self, records):
+            self.writes.extend(json.loads(json.dumps(records)))
+            return []
+
+    def chat(route, messages, max_tokens, timeout):
+        if route.model == "critic":
+            return '{"scores": {"A": 8}, "sources": {"normal.example": 9}, "best": "A", "why": "ok"}'
+        return json.dumps({
+            "answer": "A sufficiently long answer for this test.",
+            "sources": ["https://normal.example/claim"],
+        })
+
+    monkeypatch.setattr("rtr.roundtable.now", lambda: 100.0)
+    memory_without_audit, memory_with_audit = Memory(), Memory()
+    RoundTable(
+        [Seat("s", [Route("nim", "answer")])],
+        Seat("critic", [Route("nim", "critic")]),
+        memory_without_audit,
+        chat=chat,
+        rng=random.Random(0),
+    ).run("A test question?")
+    RoundTable(
+        [Seat("s", [Route("nim", "answer")])],
+        Seat("critic", [Route("nim", "critic")]),
+        memory_with_audit,
+        chat=chat,
+        rng=random.Random(0),
+        audit_ledger=[{"domain": "audit.example", "ok": 0, "dead": 2, "ci_high": 0.2}],
+    ).run("A test question?")
+
+    assert memory_with_audit.writes == memory_without_audit.writes
+    assert "audit.example" not in json.dumps(memory_with_audit.writes)
 
 
 def test_walrus_backend_with_sdk_mock(tmp_path):

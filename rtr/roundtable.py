@@ -121,9 +121,11 @@ def _ask_seat(seat: Seat, question: str, chat: ChatFn, memory_note: str = "") ->
 
 class RoundTable:
     def __init__(self, seats: list[Seat], critic: Seat, memory: MemoryBackend,
-                 chat: ChatFn = http_chat, rng: random.Random | None = None):
+                 chat: ChatFn = http_chat, rng: random.Random | None = None,
+                 audit_ledger: list[dict] | None = None):
         self.seats, self.critic, self.memory, self.chat = seats, critic, memory, chat
         self.rng = rng or random.Random()
+        self.audit_flags = trust.audit_distrusted(audit_ledger or [])
 
     def weights(self) -> tuple[dict[str, float], list[dict]]:
         records = self.memory.recall(limit=100)
@@ -162,15 +164,26 @@ class RoundTable:
             note = ("\nThe table's memory rates these domains below an unknown source. Do NOT cite them; "
                     f"use stronger primary sources instead: {listed}.")
             effects.append(f"told every seat to avoid {len(bad)} low-trust domains: " + ", ".join(t.key for t in bad))
+        audit_only = [flag for flag in self.audit_flags if flag.domain not in {t.key for t in bad}]
+        if audit_only:
+            listed = ", ".join(f"{flag.domain} ({flag.dead}/{flag.ok + flag.dead})" for flag in audit_only)
+            note += ("\nCitation audits found most links on these domains dead. Do NOT cite them: "
+                     f"{listed}.")
+            effects.append(f"told every seat to avoid {len(audit_only)} audit-flagged domains: "
+                           + ", ".join(flag.domain for flag in audit_only))
         return seats, note, effects
 
     def run(self, question: str) -> RunResult:
         qid = question_id(question)
         before, records = self.weights()
         seats, note, effects = self.plan(records)
+        memory_avoided = {t.key for t in trust.distrusted_sources(records)}
+        audit_avoided = {flag.domain for flag in self.audit_flags}
+        avoided = memory_avoided | audit_avoided
+        record_effects = [effect for effect in effects if "audit-flagged domains:" not in effect]
         with ThreadPoolExecutor(max_workers=len(seats)) as pool:
             results = list(pool.map(lambda s: _ask_seat(s, question, self.chat, note), seats))
-        avoided = {t.key for t in trust.distrusted_sources(records)}
+        original_sources = {result.seat: list(result.sources) for result in results}
         if avoided:
             stripped = []
             for r in results:
@@ -180,6 +193,17 @@ class RoundTable:
                     stripped.append(f"{r.seat}: {', '.join(sorted({domain(u) for u in bad}))}")
             effects.append("low-trust sources cited anyway, removed before grading: "
                            + ("; ".join(stripped) if stripped else "none"))
+        if memory_avoided:
+            memory_stripped = []
+            for result in results:
+                bad = [url for url in original_sources[result.seat] if domain(url) in memory_avoided]
+                if bad:
+                    memory_stripped.append(f"{result.seat}: "
+                                           f"{', '.join(sorted({domain(url) for url in bad}))}")
+            record_effects.append(
+                "low-trust sources cited anyway, removed before grading: "
+                + ("; ".join(memory_stripped) if memory_stripped else "none")
+            )
 
         answered = [r for r in results if r.answer]
         order = answered[:]
@@ -219,7 +243,7 @@ class RoundTable:
             prev = trust.latest_snapshot(records)
             runs = (int(prev.get("runs", 0)) if prev else sum(1 for r in records if r.get("kind") == "run")) + 1
             recs.append({"kind": "run", "question": question, "question_id": qid, "winner": winner,
-                         "weights_before": before, "effects": effects, "ts": ts})
+                         "weights_before": before, "effects": record_effects, "ts": ts})
             recs.append(trust.snapshot(records + recs, ts, runs))
         receipts = self.memory.remember(recs) if recs else []
 
