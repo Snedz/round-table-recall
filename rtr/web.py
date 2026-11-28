@@ -49,11 +49,7 @@ def render_static(records: list[dict], last_run: str, proof: str, network: str, 
         body += ("<h2>Amnesia test (local copy ignored, ledger rebuilt from Walrus, blobs checked via Tatum)</h2>"
                  f"<pre>{html.escape(amnesia)}</pre>")
     start, end = body.index("<form"), body.index("</form>") + len("</form>")
-    static_note = (
-        '<p><b>Static snapshot</b> of a real Mainnet run. Run it yourself: see the README. '
-        '<a href="sources.html">Source reliability</a>.</p>'
-    )
-    return body[:start] + static_note + body[end:]
+    return body[:start] + "<p><b>Static snapshot</b> of a real Mainnet run. Run it yourself: see the README.</p>" + body[end:]
 
 
 def serve(table: RoundTable, port: int = 8787) -> None:

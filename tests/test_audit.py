@@ -969,9 +969,9 @@ def test_audit_page_cli_escapes_filters_sorts_and_is_deterministic(tmp_path):
     assert ledger_file.read_text(encoding="utf-8") == original_ledger
 
 
-def test_static_snapshot_links_to_source_reliability_page():
+def test_static_snapshot_does_not_link_to_uncommitted_source_page():
     rendered = render_static([], "last run", "proof", "mainnet", "note")
     index = (Path(__file__).resolve().parents[1] / "docs/index.html").read_text(encoding="utf-8")
 
-    assert 'href="sources.html"' in rendered
-    assert 'href="sources.html"' in index
+    assert "sources.html" not in rendered
+    assert "sources.html" not in index
