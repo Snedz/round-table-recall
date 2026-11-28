@@ -34,6 +34,26 @@ class _Response:
         yield self.content
 
 
+class _Session:
+    def __init__(self, get):
+        self._get = get
+        self.headers = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def get(self, url, **kwargs):
+        kwargs["headers"] = {**self.headers, **kwargs.get("headers", {})}
+        return self._get(url, **kwargs)
+
+
+def _patch_session(monkeypatch, get):
+    monkeypatch.setattr(audit_module.requests, "Session", lambda: _Session(get))
+
+
 class _StreamingResponse:
     def __init__(self, url, body):
         self.status_code = 200
@@ -193,7 +213,7 @@ def test_default_fetch_rejects_private_addresses_and_redirect_targets(monkeypatc
         return _Response(302, url, {"Location": "http://private.example/secret"})
 
     monkeypatch.setattr(audit_module.socket, "getaddrinfo", getaddrinfo)
-    monkeypatch.setattr(audit_module.requests, "get", get)
+    _patch_session(monkeypatch, get)
 
     assert audit_module._fetch_default("http://private.example/") == (None, None, "")
     assert requests_made == []
@@ -208,9 +228,8 @@ def test_default_fetch_rejects_private_addresses_and_redirect_targets(monkeypatc
         "getaddrinfo",
         lambda _host, port, type: address_info("93.184.216.34", port),
     )
-    monkeypatch.setattr(
-        audit_module.requests,
-        "get",
+    _patch_session(
+        monkeypatch,
         lambda url, **_kwargs: (
             requests_made.append(url)
             or _Response(302, url, {"Location": f"/hop{len(requests_made)}"})
@@ -229,9 +248,8 @@ def test_default_fetch_redirect_limit_is_an_error(monkeypatch):
             (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))
         ],
     )
-    monkeypatch.setattr(
-        audit_module.requests,
-        "get",
+    _patch_session(
+        monkeypatch,
         lambda url, **_kwargs: (
             requests_made.append(url)
             or _Response(302, url, {"Location": f"/hop{len(requests_made)}"})
@@ -244,6 +262,58 @@ def test_default_fetch_redirect_limit_is_an_error(monkeypatch):
     assert check.http_status == 302
     assert check.final_url is None
     assert len(requests_made) == audit_module.MAX_REDIRECTS + 1
+
+
+def test_default_fetch_reuses_a_session_and_its_cookies_across_redirects(monkeypatch):
+    url = "https://cookies.example/start"
+    sessions_created = []
+    calls = []
+
+    class StubSession:
+        def __init__(self):
+            self.headers = {}
+            self.cookies = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def get(self, requested_url, **kwargs):
+            calls.append((self, requested_url, kwargs))
+            assert self.headers["User-Agent"] == audit_module.USER_AGENT
+            assert kwargs["allow_redirects"] is False
+            if len(calls) == 1:
+                response = _Response(
+                    302,
+                    requested_url,
+                    {"Location": "/final", "Set-Cookie": "session=abc; Path=/"},
+                )
+                self.cookies["session"] = response.headers["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
+                return response
+            assert self.cookies["session"] == "abc"
+            return _Response(200, requested_url, {}, b"ok")
+
+    monkeypatch.setattr(
+        audit_module.requests,
+        "Session",
+        lambda: sessions_created.append(StubSession()) or sessions_created[-1],
+    )
+    monkeypatch.setattr(
+        audit_module.socket,
+        "getaddrinfo",
+        lambda _host, port, type: [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))
+        ],
+    )
+
+    result = audit_module._fetch_default(url)
+
+    assert result == (200, "https://cookies.example/final", "ok")
+    assert sessions_created == [calls[0][0]]
+    assert len(calls) == 2
+    assert calls[0][0] is calls[1][0]
 
 
 def test_default_fetch_decodes_unknown_charset_and_utf8_quotes(monkeypatch, tmp_path):
@@ -271,11 +341,7 @@ def test_default_fetch_decodes_unknown_charset_and_utf8_quotes(monkeypatch, tmp_
             b"a" * (audit_module.MAX_BODY_BYTES + 1),
         ),
     }
-    monkeypatch.setattr(
-        audit_module.requests,
-        "get",
-        lambda url, **_kwargs: responses[url],
-    )
+    _patch_session(monkeypatch, lambda url, **_kwargs: responses[url])
 
     unknown_charset = audit_module._fetch_default("https://charset.example/unknown")
     assert "André’s source" in unknown_charset[2]
@@ -303,11 +369,7 @@ def test_default_fetch_streams_only_the_body_limit(monkeypatch):
             (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))
         ],
     )
-    monkeypatch.setattr(
-        audit_module.requests,
-        "get",
-        lambda _url, **_kwargs: response,
-    )
+    _patch_session(monkeypatch, lambda _url, **_kwargs: response)
 
     status, final_url, text = audit_module._fetch_default(url)
 

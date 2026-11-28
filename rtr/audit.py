@@ -183,27 +183,28 @@ def _response_text(response) -> str:
 def _fetch_default(url: str) -> tuple[int | None, str | None, str]:
     current_url = url
     try:
-        for redirects_followed in range(MAX_REDIRECTS + 1):
-            if not _public_http_url(current_url):
-                return None, None, ""
-            with requests.get(
-                current_url,
-                timeout=15,
-                allow_redirects=False,
-                headers={"User-Agent": USER_AGENT},
-                stream=True,
-            ) as response:
-                location = response.headers.get("Location")
-                if (
-                    response.status_code in (301, 302, 303, 307, 308)
-                    and location
-                ):
-                    if redirects_followed < MAX_REDIRECTS:
-                        current_url = urljoin(current_url, location)
-                        continue
-                    return response.status_code, None, ""
-                text = _response_text(response)
-                return response.status_code, response.url or current_url, text
+        with requests.Session() as session:
+            session.headers.update({"User-Agent": USER_AGENT})
+            for redirects_followed in range(MAX_REDIRECTS + 1):
+                if not _public_http_url(current_url):
+                    return None, None, ""
+                with session.get(
+                    current_url,
+                    timeout=15,
+                    allow_redirects=False,
+                    stream=True,
+                ) as response:
+                    location = response.headers.get("Location")
+                    if (
+                        response.status_code in (301, 302, 303, 307, 308)
+                        and location
+                    ):
+                        if redirects_followed < MAX_REDIRECTS:
+                            current_url = urljoin(current_url, location)
+                            continue
+                        return response.status_code, None, ""
+                    text = _response_text(response)
+                    return response.status_code, response.url or current_url, text
     except (requests.RequestException, ValueError):
         return None, None, ""
     return None, None, ""
