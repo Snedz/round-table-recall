@@ -152,6 +152,52 @@ def test_default_fetch_rejects_private_addresses_and_redirect_targets(monkeypatc
     assert len(requests_made) == audit_module.MAX_REDIRECTS + 1
 
 
+def test_default_fetch_decodes_unknown_charset_and_utf8_quotes(monkeypatch, tmp_path):
+    def public_addresses(_host, port, type):
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(audit_module.socket, "getaddrinfo", public_addresses)
+    responses = {
+        "https://charset.example/unknown": _Response(
+            200,
+            "https://charset.example/unknown",
+            {"Content-Type": "text/html; charset=not-a-real-codec"},
+            "<p>André’s source is available for review.</p>".encode("utf-8"),
+        ),
+        "https://charset.example/no-header": _Response(
+            200,
+            "https://charset.example/no-header",
+            {"Content-Type": "text/html"},
+            "<p>L’été confirme la validité complète du dossier pour demain.</p>".encode("utf-8"),
+        ),
+        "https://charset.example/large": _Response(
+            200,
+            "https://charset.example/large",
+            {},
+            b"a" * (audit_module.MAX_BODY_BYTES + 1),
+        ),
+    }
+    monkeypatch.setattr(
+        audit_module.requests,
+        "get",
+        lambda url, **_kwargs: responses[url],
+    )
+
+    unknown_charset = audit_module._fetch_default("https://charset.example/unknown")
+    assert "André’s source" in unknown_charset[2]
+
+    source = tmp_path / "unicode.md"
+    source.write_text(
+        '[quote](https://charset.example/no-header) “L’été confirme la validité complète du dossier pour demain.”',
+        encoding="utf-8",
+    )
+    rows = audit([source])
+    assert rows[0]["quote_found"] is True
+
+    large_response = audit_module._fetch_default("https://charset.example/large")
+    assert len(large_response[2].encode("utf-8")) == audit_module.MAX_BODY_BYTES
+
+
 def test_quote_check_strips_html_unescapes_entities_and_handles_missing_text(tmp_path):
     source = tmp_path / "quotes.md"
     source.write_text(
