@@ -62,42 +62,56 @@ class Check:
 Fetch = Callable[[str], tuple[int | None, str | None, str]]
 
 
-def github_api_target(url: str) -> str | None:
+def github_api_targets(url: str) -> list[str]:
     try:
         parsed = urlsplit(url)
         if parsed.hostname is None or parsed.hostname.lower() != "github.com":
-            return None
+            return []
     except ValueError:
-        return None
+        return []
 
     parts = [unquote(part) for part in parsed.path.split("/") if part]
     if len(parts) < 2:
-        return None
+        return []
     owner, repository = (quote(part, safe="") for part in parts[:2])
     repo_target = f"https://api.github.com/repos/{owner}/{repository}"
     if len(parts) == 2:
-        return repo_target
+        return [repo_target]
 
     resource = parts[2]
     if resource == "pull" and len(parts) >= 4:
-        return f"{repo_target}/pulls/{quote(parts[3], safe='')}"
+        return [f"{repo_target}/pulls/{quote(parts[3], safe='')}"]
     if resource == "issues" and len(parts) == 4:
-        return f"{repo_target}/issues/{quote(parts[3], safe='')}"
+        return [f"{repo_target}/issues/{quote(parts[3], safe='')}"]
     if resource == "commit" and len(parts) == 4:
-        return f"{repo_target}/commits/{quote(parts[3], safe='')}"
+        return [f"{repo_target}/commits/{quote(parts[3], safe='')}"]
     if resource in ("blob", "tree") and len(parts) >= 4:
-        ref = quote(parts[3], safe="")
-        path = parts[4:]
-        if path:
-            contents_path = quote("/".join(path), safe="/")
-            return f"{repo_target}/contents/{contents_path}?ref={ref}"
-        return f"{repo_target}/git/trees/{ref}"
+        ref_parts = parts[3:]
+        targets = []
+        for ref_length in range(1, min(3, len(ref_parts)) + 1):
+            ref = "/".join(ref_parts[:ref_length])
+            path = ref_parts[ref_length:]
+            if path:
+                contents_path = quote("/".join(path), safe="/")
+                query = urlencode({"ref": ref})
+                targets.append(f"{repo_target}/contents/{contents_path}?{query}")
+            else:
+                targets.append(f"{repo_target}/git/trees/{quote(ref, safe='')}")
+        return targets
     if resource == "actions" and len(parts) == 5 and parts[3] == "runs":
-        return f"{repo_target}/actions/runs/{quote(parts[4], safe='')}"
+        return [f"{repo_target}/actions/runs/{quote(parts[4], safe='')}"]
     if resource == "commits" and len(parts) >= 4:
-        query = urlencode({"sha": parts[3], "per_page": 1})
-        return f"{repo_target}/commits?{query}"
-    return repo_target
+        ref_parts = parts[3:]
+        return [
+            f"{repo_target}/commits?{urlencode({'sha': '/'.join(ref_parts[:ref_length]), 'per_page': 1})}"
+            for ref_length in range(1, min(3, len(ref_parts)) + 1)
+        ]
+    return [repo_target]
+
+
+def github_api_target(url: str) -> str | None:
+    targets = github_api_targets(url)
+    return targets[0] if targets else None
 
 
 def _clean_claim(line: str) -> str:
@@ -265,8 +279,8 @@ def _fetch_default(url: str) -> tuple[int | None, str | None, str]:
 
 
 def _fetch_github(url: str, token: str) -> tuple[int | None, str | None, str]:
-    target = github_api_target(url)
-    if target is None or not _public_http_url(target):
+    targets = github_api_targets(url)
+    if not targets:
         return None, None, ""
     headers = {
         "Authorization": f"Bearer {token}",
@@ -274,8 +288,13 @@ def _fetch_github(url: str, token: str) -> tuple[int | None, str | None, str]:
         "X-GitHub-Api-Version": "2022-11-28",
     }
     try:
-        with requests.get(target, headers=headers, timeout=15) as response:
-            return response.status_code, url, ""
+        for target in targets:
+            if not _public_http_url(target):
+                return None, None, ""
+            with requests.get(target, headers=headers, timeout=15) as response:
+                if response.status_code != 404:
+                    return response.status_code, url, ""
+        return 404, url, ""
     except (requests.RequestException, ValueError):
         return None, None, ""
 
@@ -652,6 +671,7 @@ __all__ = [
     "domain_ledger",
     "extract_citations",
     "github_api_target",
+    "github_api_targets",
     "ledger_csv",
     "render_audit_page",
 ]

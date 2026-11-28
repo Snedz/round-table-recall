@@ -181,6 +181,40 @@ def test_github_api_target_maps_rest_paths_and_ignores_queries_and_fragments():
     assert audit_module.github_api_target("https://github.com/acme") is None
     assert audit_module.github_api_target("https://gitlab.com/acme/widget") is None
 
+    branch_url = "https://github.com/acme/widget/blob/feature/x/src/app.py"
+    candidates = [
+        "https://api.github.com/repos/acme/widget/contents/x/src/app.py?ref=feature",
+        "https://api.github.com/repos/acme/widget/contents/src/app.py?ref=feature%2Fx",
+        "https://api.github.com/repos/acme/widget/contents/app.py?ref=feature%2Fx%2Fsrc",
+    ]
+    assert audit_module.github_api_targets(branch_url) == candidates
+    assert audit_module.github_api_target(branch_url) == candidates[0]
+
+
+def test_github_api_fetch_tries_slash_ref_candidates_until_not_404(tmp_path, monkeypatch):
+    url = "https://github.com/acme/widget/blob/feature/x/src/app.py"
+    source = tmp_path / "branch.md"
+    source.write_text(f"[file]({url})", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(audit_module, "_public_http_url", lambda _target: True)
+    statuses = iter([404, 200])
+    requested = []
+
+    def get(target, **_kwargs):
+        requested.append(target)
+        return _Response(next(statuses), target)
+
+    monkeypatch.setattr(audit_module.requests, "get", get)
+
+    rows = audit([source])
+
+    assert rows[0]["status"] == "ok"
+    assert rows[0]["quote_found"] is None
+    assert requested == [
+        "https://api.github.com/repos/acme/widget/contents/x/src/app.py?ref=feature",
+        "https://api.github.com/repos/acme/widget/contents/src/app.py?ref=feature%2Fx",
+    ]
+
 
 def test_angle_bracket_markdown_images_are_not_citations():
     citations = extract_citations(
