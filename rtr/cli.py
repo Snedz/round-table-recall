@@ -183,7 +183,17 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def _reject_output_overwrite(output: str | Path, inputs: list[str | Path]) -> None:
+    resolved_output = Path(output).resolve()
+    if any(resolved_output == Path(input_path).resolve() for input_path in inputs):
+        raise ValueError("--out must not overwrite an input file")
+
+
 def cmd_audit(args) -> int:
+    protected_inputs: list[str | Path] = list(args.files)
+    if args.cache:
+        protected_inputs.extend((args.cache, f"{args.cache}.texts"))
+    _reject_output_overwrite(args.out, protected_inputs)
     rows = audit(args.files, cache=args.cache, offline=args.offline)
     output = Path(args.out)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -196,6 +206,8 @@ def cmd_audit(args) -> int:
 
 
 def cmd_audit_ledger(args) -> int:
+    if args.out:
+        _reject_output_overwrite(args.out, [args.file])
     rows = [
         json.loads(line)
         for line in Path(args.file).read_text(encoding="utf-8").splitlines()

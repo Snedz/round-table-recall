@@ -4,6 +4,7 @@ import json
 import socket
 import subprocess
 import sys
+from argparse import Namespace
 from io import StringIO
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 import requests
 
 import rtr.audit as audit_module
+import rtr.cli as cli_module
 from rtr.audit import audit, audit_summary, check_url, domain_ledger, extract_citations, ledger_csv
 
 
@@ -219,6 +221,46 @@ def test_invalid_cache_digest_is_treated_as_uncached(tmp_path):
 
     assert calls == [url]
     assert rows[0]["status"] == "dead"
+
+
+def test_audit_commands_reject_output_paths_that_overwrite_inputs(tmp_path):
+    source = tmp_path / "source.md"
+    original_source = "[claim](https://example.test)"
+    source.write_text(original_source, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="^--out must not overwrite an input file$"):
+        cli_module.cmd_audit(Namespace(
+            files=[str(source)], out=str(source), cache=None, offline=True,
+        ))
+    assert source.read_text(encoding="utf-8") == original_source
+
+    cache = tmp_path / "cache.jsonl"
+    cache.write_text("cache sentinel", encoding="utf-8")
+    with pytest.raises(ValueError, match="^--out must not overwrite an input file$"):
+        cli_module.cmd_audit(Namespace(
+            files=[str(source)], out=str(cache), cache=str(cache), offline=True,
+        ))
+    assert cache.read_text(encoding="utf-8") == "cache sentinel"
+
+    cache_texts = Path(f"{cache}.texts")
+    cache_texts.mkdir()
+    (cache_texts / "sentinel").write_text("sidecar sentinel", encoding="utf-8")
+    with pytest.raises(ValueError, match="^--out must not overwrite an input file$"):
+        cli_module.cmd_audit(Namespace(
+            files=[str(source)], out=str(cache_texts), cache=str(cache), offline=True,
+        ))
+    assert (cache_texts / "sentinel").read_text(encoding="utf-8") == "sidecar sentinel"
+
+    ledger_input = tmp_path / "ledger.json"
+    original_ledger = json.dumps({
+        "domain": "example.test", "status": "ok", "quote_found": None,
+    }) + "\n"
+    ledger_input.write_text(original_ledger, encoding="utf-8")
+    with pytest.raises(ValueError, match="^--out must not overwrite an input file$"):
+        cli_module.cmd_audit_ledger(Namespace(
+            file=str(ledger_input), out=str(ledger_input), min_n=1,
+        ))
+    assert ledger_input.read_text(encoding="utf-8") == original_ledger
 
 
 def test_domain_ledger_counts_all_rows_and_uses_resolved_wilson_denominator():
