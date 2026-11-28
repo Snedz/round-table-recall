@@ -69,6 +69,20 @@ def test_extracts_autolinks_without_angle_brackets_and_deduplicates():
     ]
 
 
+def test_link_and_bare_urls_preserve_balanced_parentheses():
+    citations = extract_citations(
+        "[Handicap](https://en.wikipedia.org/wiki/Handicap_(golf))\n"
+        "See https://example.test/path_(golf). and https://example.test/unbalanced).",
+        "parentheses.md",
+    )
+
+    assert [(citation.line, citation.url) for citation in citations] == [
+        (1, "https://en.wikipedia.org/wiki/Handicap_(golf)"),
+        (2, "https://example.test/path_(golf)"),
+        (2, "https://example.test/unbalanced"),
+    ]
+
+
 def test_maps_http_statuses_and_network_failures():
     cases = [
         (200, "ok"),

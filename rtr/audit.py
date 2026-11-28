@@ -24,7 +24,7 @@ USER_AGENT = "round-table-recall-audit/0.1 (+https://github.com/Snedz/round-tabl
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 5
 STATUSES = ("ok", "dead", "blocked", "error", "unreachable", "unchecked")
-_LINK_RE = re.compile(r"(!?)\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_LINK_RE = re.compile(r"(!?)\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))*)\)")
 _AUTOLINK_RE = re.compile(r"<https?://[^>]+>")
 _URL_RE = re.compile(r"https?://[^\s<>]+")
 _QUOTE_RE = re.compile(r'"([^"]+)"|“([^”]+)”')
@@ -101,7 +101,9 @@ def extract_citations(text: str, file: str) -> list[Citation]:
         for match in _URL_RE.finditer(line):
             if any(start <= match.start() < end for start, end in protected):
                 continue
-            url = match.group(0).rstrip(".,;:)]>\"'")
+            url = match.group(0).rstrip(".,;:]>\"'")
+            while url.endswith(")") and url.count(")") > url.count("("):
+                url = url[:-1]
             if url:
                 found.append((match.start(), url))
 
