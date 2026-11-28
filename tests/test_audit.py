@@ -1,0 +1,221 @@
+import csv
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import requests
+
+from rtr.audit import audit, audit_summary, check_url, domain_ledger, extract_citations
+
+
+def test_extracts_markdown_and_bare_urls_with_clean_claims_and_quotes():
+    text = """- **A source claim** [report](https://www.example.com/report) https://bare.example/path, and [duplicate](https://www.example.com/report)
+| **Table claim** | [table](https://table.example/ref) | `code` | “This quoted statement has at least twenty characters.” |
+![image](https://image.example/pic.png)
+```python
+https://code.example/inside
+```
+"""
+    citations = extract_citations(text, "notes.md")
+
+    assert [(citation.line, citation.url) for citation in citations] == [
+        (1, "https://www.example.com/report"),
+        (1, "https://bare.example/path"),
+        (2, "https://table.example/ref"),
+    ]
+    assert citations[0].file == "notes.md"
+    assert citations[0].domain == "example.com"
+    assert citations[0].claim.startswith("A source claim report")
+    assert citations[2].claim.startswith("Table claim table code")
+    assert citations[2].quote == "This quoted statement has at least twenty characters."
+
+
+def test_maps_http_statuses_and_network_failures():
+    cases = [
+        (200, "ok"),
+        (301, "ok"),
+        (404, "dead"),
+        (410, "dead"),
+        (401, "blocked"),
+        (403, "blocked"),
+        (429, "blocked"),
+        (451, "blocked"),
+        (500, "error"),
+        (None, "unreachable"),
+    ]
+    for code, expected in cases:
+        check = check_url("https://status.example", lambda _url, code=code: (
+            code, "https://redirected.example/final", "body",
+        ))
+        assert check.status == expected
+        assert check.http_status == code
+        assert check.final_url == "https://redirected.example/final"
+        assert check.quote_found is None
+
+    unreachable = check_url(
+        "https://timeout.example",
+        lambda _url: (_ for _ in ()).throw(requests.Timeout()),
+    )
+    assert unreachable.status == "unreachable"
+    assert unreachable.http_status is None
+    assert unreachable.final_url is None
+
+
+def test_quote_check_strips_html_unescapes_entities_and_handles_missing_text(tmp_path):
+    source = tmp_path / "quotes.md"
+    source.write_text(
+        '[present](https://quotes.example) says “The archive & record clearly documents the final result.”\n'
+        '[missing](https://quotes.example) says "A different statement is absent from the page."',
+        encoding="utf-8",
+    )
+
+    rows = audit(
+        [source],
+        fetch=lambda _url: (
+            200,
+            "https://quotes.example",
+            "<p>The archive &amp; record clearly documents the final result.</p>",
+        ),
+    )
+
+    assert [row["quote_found"] for row in rows] == [True, False]
+    assert [row["status"] for row in rows] == ["ok", "ok"]
+
+
+def test_cache_reuses_one_fetch_and_offline_marks_uncached_urls_unchecked(tmp_path):
+    source = tmp_path / "cached.md"
+    source.write_text(
+        "[first](https://cache.example/page)\n[second](https://cache.example/page)",
+        encoding="utf-8",
+    )
+    cache = tmp_path / "checks.jsonl"
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        return 200, url, "<p>The source says &amp; provides useful evidence.</p>"
+
+    first = audit([source], fetch=fetch, cache=cache, checked_at="2026-01-02T03:04:05Z")
+    second = audit(
+        [source],
+        fetch=lambda _url: (_ for _ in ()).throw(AssertionError("cache miss")),
+        cache=cache,
+    )
+    assert calls == ["https://cache.example/page"]
+    assert first == second
+
+    cached = json.loads(cache.read_text(encoding="utf-8").splitlines()[0])
+    assert set(cached) == {
+        "url", "status", "http_status", "final_url", "text_sha256", "checked_at",
+    }
+    assert cached["checked_at"] == "2026-01-02T03:04:05Z"
+    normalized = "the source says & provides useful evidence."
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    sidecar = Path(f"{cache}.texts") / f"{digest}.txt"
+    assert sidecar.read_text(encoding="utf-8") == normalized
+
+    uncached = tmp_path / "uncached.md"
+    uncached.write_text("[offline](https://offline.example)", encoding="utf-8")
+    offline = audit(
+        [uncached],
+        fetch=lambda _url: (_ for _ in ()).throw(AssertionError("offline fetch")),
+        cache=cache,
+        offline=True,
+    )
+    assert offline[0]["status"] == "unchecked"
+    assert offline[0]["http_status"] is None
+
+
+def test_domain_ledger_uses_resolved_denominator_wilson_interval_and_min_n():
+    rows = (
+        [{"domain": "example.com", "status": "ok", "quote_found": True} for _ in range(8)]
+        + [{"domain": "example.com", "status": "dead", "quote_found": None} for _ in range(2)]
+        + [{"domain": "blocked.example", "status": "blocked", "quote_found": None}]
+        + [{"domain": "tiny.example", "status": "ok", "quote_found": None}]
+    )
+
+    all_rows = domain_ledger(rows, min_n=0)
+    example = next(row for row in all_rows if row["domain"] == "example.com")
+    blocked = next(row for row in all_rows if row["domain"] == "blocked.example")
+    assert example["n"] == 10
+    assert example["resolvable_rate"] == 0.8
+    assert (example["ci_low"], example["ci_high"]) == (0.4902, 0.9433)
+    assert example["quotes_checked"] == 8
+    assert example["quotes_found"] == 8
+    assert blocked["n"] == 0
+    assert blocked["resolvable_rate"] is None
+    assert blocked["ci_low"] is None and blocked["ci_high"] is None
+
+    filtered = domain_ledger(rows, min_n=2)
+    assert [row["domain"] for row in filtered] == ["example.com"]
+
+
+def test_cli_audit_offline_then_writes_csv_and_json_ledgers(tmp_path):
+    repo = Path(__file__).resolve().parents[1]
+    source = tmp_path / "plan.md"
+    source.write_text(
+        '[claim](https://smoke.example) cites "A sufficiently long quoted claim for this smoke test."',
+        encoding="utf-8",
+    )
+    audit_file = tmp_path / "audit.jsonl"
+    audit_run = subprocess.run(
+        [
+            sys.executable, "-m", "rtr", "audit", "--offline", str(source),
+            "--out", str(audit_file),
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert audit_run.returncode == 0, audit_run.stderr
+    assert audit_run.stdout.strip() == (
+        "1 citations, 1 domains: ok=0 dead=0 blocked=0 error=0 unreachable=0 unchecked=1; "
+        "quotes found=0/0"
+    )
+    assert audit_summary([
+        {"domain": "a.example", "status": "ok", "quote_found": True},
+        {"domain": "a.example", "status": "dead", "quote_found": None},
+        {"domain": "b.example", "status": "unchecked", "quote_found": None},
+    ]) == (
+        "3 citations, 2 domains: ok=1 dead=1 blocked=0 error=0 unreachable=0 unchecked=1; "
+        "quotes found=1/1"
+    )
+    audit_rows = [json.loads(line) for line in audit_file.read_text(encoding="utf-8").splitlines()]
+    assert audit_rows[0]["status"] == "unchecked"
+
+    csv_file = tmp_path / "ledger.csv"
+    csv_run = subprocess.run(
+        [
+            sys.executable, "-m", "rtr", "audit-ledger", str(audit_file),
+            "--out", str(csv_file), "--min-n", "0",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert csv_run.returncode == 0, csv_run.stderr
+    with csv_file.open(newline="", encoding="utf-8") as handle:
+        header = next(csv.reader(handle))
+    assert header == [
+        "domain", "n", "ok", "dead", "blocked", "error", "unreachable", "unchecked",
+        "resolvable_rate", "ci_low", "ci_high", "quotes_checked", "quotes_found",
+    ]
+
+    json_file = tmp_path / "ledger.json"
+    json_run = subprocess.run(
+        [
+            sys.executable, "-m", "rtr", "audit-ledger", str(audit_file),
+            "--out", str(json_file), "--min-n", "0",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert json_run.returncode == 0, json_run.stderr
+    assert json.loads(json_file.read_text(encoding="utf-8"))[0]["domain"] == "smoke.example"
