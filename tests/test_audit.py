@@ -87,6 +87,28 @@ def test_maps_http_statuses_and_network_failures():
     assert unreachable.final_url is None
 
 
+def test_malformed_url_is_kept_and_not_fetched(tmp_path):
+    url = "http://[::1"
+    source = tmp_path / "malformed.md"
+    source.write_text(f"Malformed source: {url}", encoding="utf-8")
+    calls = []
+
+    def fetch(requested_url):
+        calls.append(requested_url)
+        return 200, requested_url, "body"
+
+    citations = extract_citations(source.read_text(encoding="utf-8"), str(source))
+    check = check_url(url, fetch=fetch)
+    rows = audit([source], fetch=fetch)
+
+    assert len(citations) == 1
+    assert citations[0].domain == "(invalid)"
+    assert check.status == "error"
+    assert rows[0]["domain"] == "(invalid)"
+    assert rows[0]["status"] == "error"
+    assert calls == []
+
+
 def test_default_fetch_rejects_private_addresses_and_redirect_targets(monkeypatch):
     def address_info(address, port):
         return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))]

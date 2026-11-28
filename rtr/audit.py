@@ -108,6 +108,10 @@ def extract_citations(text: str, file: str) -> list[Citation]:
             if duplicate_key in seen:
                 continue
             seen.add(duplicate_key)
+            try:
+                citation_domain = domain(url)
+            except ValueError:
+                citation_domain = "(invalid)"
             citations.append((
                 line_number,
                 column,
@@ -115,7 +119,7 @@ def extract_citations(text: str, file: str) -> list[Citation]:
                     file=str(file),
                     line=line_number,
                     url=url,
-                    domain=domain(url),
+                    domain=citation_domain,
                     claim=_clean_claim(line),
                     quote=_line_quote(line),
                 ),
@@ -202,6 +206,10 @@ def _status(http_status: int | None) -> str:
 
 
 def _check_with_text(url: str, fetch: Fetch) -> tuple[Check, str]:
+    try:
+        domain(url)
+    except ValueError:
+        return Check(url, "error", None, None, None), ""
     try:
         http_status, final_url, text = fetch(url)
     except requests.RequestException:
