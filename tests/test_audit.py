@@ -56,6 +56,19 @@ https://code.example/inside
     assert citations[2].quote == "This quoted statement has at least twenty characters."
 
 
+def test_extracts_autolinks_without_angle_brackets_and_deduplicates():
+    citations = extract_citations(
+        "<https://example.com/reference> <https://example.com/reference>\n"
+        "<https://example.com/reference>",
+        "autolinks.md",
+    )
+
+    assert [(citation.line, citation.url) for citation in citations] == [
+        (1, "https://example.com/reference"),
+        (2, "https://example.com/reference"),
+    ]
+
+
 def test_maps_http_statuses_and_network_failures():
     cases = [
         (200, "ok"),

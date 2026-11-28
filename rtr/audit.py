@@ -89,13 +89,15 @@ def extract_citations(text: str, file: str) -> list[Citation]:
             continue
 
         links = list(_LINK_RE.finditer(line))
+        autolinks = list(_AUTOLINK_RE.finditer(line))
         protected = [(match.start(), match.end()) for match in links]
-        protected.extend((match.start(), match.end()) for match in _AUTOLINK_RE.finditer(line))
+        protected.extend((match.start(), match.end()) for match in autolinks)
         found: list[tuple[int, str]] = [
             (match.start(), match.group(3))
             for match in links
             if not match.group(1)
         ]
+        found.extend((match.start() + 1, match.group(0)[1:-1]) for match in autolinks)
         for match in _URL_RE.finditer(line):
             if any(start <= match.start() < end for start, end in protected):
                 continue
