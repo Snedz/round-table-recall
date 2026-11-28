@@ -248,6 +248,8 @@ def test_walrus_backend_with_sdk_mock(tmp_path):
 
 def test_domain_and_blob_id():
     assert domain("https://www.britannica.com/x") == "britannica.com"
+    assert domain("https://user:pw@www.Example.com:8443/x") == "example.com:8443"
+    assert domain("https://www.Example.com:8443/x") == "example.com:8443"
     assert len(blob_id_from_u256(12345)) == 43
 
 

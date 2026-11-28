@@ -95,7 +95,8 @@ def question_id(q: str) -> str:
 
 
 def domain(url: str) -> str:
-    host = urlparse(url if "://" in url else f"https://{url}").netloc.lower()
+    netloc = urlparse(url if "://" in url else f"https://{url}").netloc
+    host = netloc.rpartition("@")[2].lower()
     return host.removeprefix("www.")
 
 
