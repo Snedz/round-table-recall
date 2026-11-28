@@ -129,11 +129,11 @@ def test_cache_reuses_one_fetch_and_offline_marks_uncached_urls_unchecked(tmp_pa
     assert offline[0]["http_status"] is None
 
 
-def test_domain_ledger_uses_resolved_denominator_wilson_interval_and_min_n():
+def test_domain_ledger_counts_all_rows_and_uses_resolved_wilson_denominator():
     rows = (
         [{"domain": "example.com", "status": "ok", "quote_found": True} for _ in range(8)]
         + [{"domain": "example.com", "status": "dead", "quote_found": None} for _ in range(2)]
-        + [{"domain": "blocked.example", "status": "blocked", "quote_found": None}]
+        + [{"domain": "blocked.example", "status": "blocked", "quote_found": None} for _ in range(3)]
         + [{"domain": "tiny.example", "status": "ok", "quote_found": None}]
     )
 
@@ -145,12 +145,12 @@ def test_domain_ledger_uses_resolved_denominator_wilson_interval_and_min_n():
     assert (example["ci_low"], example["ci_high"]) == (0.4902, 0.9433)
     assert example["quotes_checked"] == 8
     assert example["quotes_found"] == 8
-    assert blocked["n"] == 0
+    assert blocked["n"] == 3
     assert blocked["resolvable_rate"] is None
     assert blocked["ci_low"] is None and blocked["ci_high"] is None
 
     filtered = domain_ledger(rows, min_n=2)
-    assert [row["domain"] for row in filtered] == ["example.com"]
+    assert [row["domain"] for row in filtered] == ["blocked.example", "example.com"]
 
 
 def test_cli_audit_offline_then_writes_csv_and_json_ledgers(tmp_path):

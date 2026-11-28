@@ -136,7 +136,8 @@ Statuses are `ok` (HTTP 200–399), `dead` (404 or 410), `blocked` (401, 403,
 429 or 451), `error` (other HTTP responses), `unreachable` (a request could not
 complete), and `unchecked` (an uncached URL in offline mode). The reliability
 rate uses only `ok` and `dead`; the other statuses are excluded from its
-denominator.
+denominator. `n` and `--min-n` count all citation rows for the domain, including
+blocked, error, unreachable, and unchecked rows.
 
 This source-reliability ledger is separate from the Walrus trust ledger. An
 `ok` result means only that the link resolves, not that the source supports its

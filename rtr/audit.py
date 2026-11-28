@@ -320,11 +320,13 @@ def _wilson_interval(ok: int, n: int) -> tuple[float | None, float | None]:
 def domain_ledger(rows: list[dict], min_n: int = 1) -> list[dict]:
     grouped: dict[str, dict] = defaultdict(lambda: {
         **{status: 0 for status in STATUSES},
+        "total": 0,
         "quotes_checked": 0,
         "quotes_found": 0,
     })
     for row in rows:
         counts = grouped[row["domain"]]
+        counts["total"] += 1
         status = row.get("status")
         if status in STATUSES:
             counts[status] += 1
@@ -336,11 +338,12 @@ def domain_ledger(rows: list[dict], min_n: int = 1) -> list[dict]:
     ledger: list[dict] = []
     for host in sorted(grouped):
         counts = grouped[host]
-        n = counts["ok"] + counts["dead"]
+        n = counts["total"]
         if n < min_n:
             continue
-        rate = counts["ok"] / n if n else None
-        ci_low, ci_high = _wilson_interval(counts["ok"], n)
+        resolvable_n = counts["ok"] + counts["dead"]
+        rate = counts["ok"] / resolvable_n if resolvable_n else None
+        ci_low, ci_high = _wilson_interval(counts["ok"], resolvable_n)
         ledger.append({
             "domain": host,
             "n": n,
