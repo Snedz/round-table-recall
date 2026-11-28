@@ -34,6 +34,12 @@ _URL_RE = re.compile(r"https?://[^\s<>]+")
 _QUOTE_RE = re.compile(r'"([^"]+)"|“([^”]+)”')
 _HTML_TAG_RE = re.compile(r"<[^>]*>")
 CACHE_FIELDS = ("url", "status", "http_status", "final_url", "text_sha256", "checked_at")
+NON_REPO_GITHUB_PATHS = frozenset({
+    "topics", "orgs", "users", "sponsors", "marketplace", "features", "collections",
+    "settings", "search", "explore", "apps", "enterprise", "pricing", "about", "login",
+    "trending", "notifications", "new", "organizations", "customer-stories", "security",
+    "site", "readme", "codespaces", "team",
+})
 LEDGER_FIELDS = (
     "domain", "n", "ok", "dead", "blocked", "error", "unreachable", "unchecked",
     "resolvable_rate", "ci_low", "ci_high", "quotes_checked", "quotes_found",
@@ -71,7 +77,7 @@ def github_api_targets(url: str) -> list[str]:
         return []
 
     parts = [unquote(part) for part in parsed.path.split("/") if part]
-    if len(parts) < 2:
+    if len(parts) < 2 or parts[0] in NON_REPO_GITHUB_PATHS:
         return []
     owner, repository = (quote(part, safe="") for part in parts[:2])
     repo_target = f"https://api.github.com/repos/{owner}/{repository}"

@@ -216,6 +216,46 @@ def test_github_api_fetch_tries_slash_ref_candidates_until_not_404(tmp_path, mon
     ]
 
 
+def test_non_repo_github_pages_use_web_fetch_with_token(tmp_path, monkeypatch):
+    reserved_paths = [
+        "topics", "orgs", "users", "sponsors", "marketplace", "features", "collections",
+        "settings", "search", "explore", "apps", "enterprise", "pricing", "about", "login",
+        "trending", "notifications", "new", "organizations", "customer-stories", "security",
+        "site", "readme", "codespaces", "team",
+    ]
+    for path in reserved_paths:
+        url = f"https://github.com/{path}/example"
+        assert audit_module.github_api_targets(url) == []
+        assert audit_module.github_api_target(url) is None
+
+    urls = [
+        "https://github.com/topics/python",
+        "https://github.com/orgs/x/repositories",
+    ]
+    source = tmp_path / "github-pages.md"
+    source.write_text(
+        "\n".join(f"[page]({url})" for url in urls),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    web_requests = []
+
+    def fetch_default(url):
+        web_requests.append(url)
+        return 200, url, "web response"
+
+    def fetch_github(*_args):
+        raise AssertionError("non-repository GitHub pages must use the web fetcher")
+
+    monkeypatch.setattr(audit_module, "_fetch_default", fetch_default)
+    monkeypatch.setattr(audit_module, "_fetch_github", fetch_github)
+
+    rows = audit([source])
+
+    assert [row["status"] for row in rows] == ["ok", "ok"]
+    assert web_requests == urls
+
+
 def test_angle_bracket_markdown_images_are_not_citations():
     citations = extract_citations(
         "![Logo](<https://example.org/logo.png>)\n"
