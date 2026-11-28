@@ -451,6 +451,61 @@ def test_cached_github_web_404_is_rechecked_online_but_reused_offline(tmp_path, 
     assert cached["via"] == "github-api"
 
 
+def test_cached_github_api_404_is_rechecked_after_token_change(tmp_path, monkeypatch):
+    url = "https://github.com/acme/private/issues/7"
+    source = tmp_path / "private-issue.md"
+    source.write_text(f"[private issue]({url})", encoding="utf-8")
+    cache = tmp_path / "cache.jsonl"
+    statuses = iter([404, 200])
+    requests_made = []
+    monkeypatch.setattr(audit_module, "_public_http_url", lambda _target: True)
+
+    def get(target, **kwargs):
+        requests_made.append((target, kwargs["headers"]["Authorization"]))
+        return _Response(next(statuses), target)
+
+    monkeypatch.setattr(audit_module.requests, "get", get)
+    monkeypatch.setenv("GITHUB_TOKEN", "first-test-token")
+    first = audit([source], cache=cache)
+    cached = json.loads(cache.read_text(encoding="utf-8").splitlines()[0])
+    assert first[0]["status"] == "dead"
+    assert cached["via"] == "github-api"
+    assert cached["http_status"] == 404
+
+    monkeypatch.setenv("GITHUB_TOKEN", "second-test-token")
+    second = audit([source], cache=cache)
+
+    assert second[0]["status"] == "ok"
+    assert requests_made == [
+        ("https://api.github.com/repos/acme/private/issues/7", "Bearer first-test-token"),
+        ("https://api.github.com/repos/acme/private/issues/7", "Bearer second-test-token"),
+    ]
+
+
+def test_cached_github_api_success_is_reused_after_token_change(tmp_path, monkeypatch):
+    url = "https://github.com/acme/private/issues/7"
+    source = tmp_path / "private-issue.md"
+    source.write_text(f"[private issue]({url})", encoding="utf-8")
+    cache = tmp_path / "cache.jsonl"
+    requests_made = []
+    monkeypatch.setattr(audit_module, "_public_http_url", lambda _target: True)
+
+    def get(target, **_kwargs):
+        requests_made.append(target)
+        return _Response(200, target)
+
+    monkeypatch.setattr(audit_module.requests, "get", get)
+    monkeypatch.setenv("GITHUB_TOKEN", "first-test-token")
+    first = audit([source], cache=cache)
+    assert first[0]["status"] == "ok"
+
+    monkeypatch.setenv("GITHUB_TOKEN", "second-test-token")
+    second = audit([source], cache=cache)
+
+    assert second[0]["status"] == "ok"
+    assert len(requests_made) == 1
+
+
 def test_malformed_url_is_kept_and_not_fetched(tmp_path):
     url = "http://[::1"
     source = tmp_path / "malformed.md"
