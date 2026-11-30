@@ -118,8 +118,35 @@ python -m rtr amnesia                        # rebuild the ledger from Walrus al
 python -m rtr serve                          # http://127.0.0.1:8787
 python -m rtr snapshot --last-run preview/replay-run.txt --proof preview/proof-keyless.log --amnesia preview/amnesia.log   # static docs/index.html
 python -m rtr --memory jsonl ask ...         # offline: local memory only
-pytest -q                                    # 27 tests, no network
+pytest -q                                    # 33 tests, no network
 ```
+
+## Citation audit
+
+The local citation audit extracts Markdown links and bare URLs, checks link
+status, and writes JSONL rows. It does not call models or write to Walrus:
+
+```bash
+python -m rtr audit plans/example.md --out audit.jsonl [--cache urls.jsonl] [--offline]
+python -m rtr audit-ledger audit.jsonl --out source-ledger.csv [--min-n 1]
+python -m rtr audit-ledger audit.jsonl --out source-ledger.json [--min-n 1]
+```
+
+Statuses are `ok` (HTTP 200–399), `dead` (404 or 410), `blocked` (401, 403,
+429 or 451), `error` (other HTTP responses), `unreachable` (a request could not
+complete), and `unchecked` (an uncached URL in offline mode). The reliability
+rate uses only `ok` and `dead`; the other statuses are excluded from its
+denominator. `n` and `--min-n` count all citation rows for the domain, including
+blocked, error, unreachable, and unchecked rows.
+
+Unauthenticated GitHub requests return 404—not 401/403—for private repositories.
+Treat the `github.com` dead rate as an upper bound until authenticated checks
+exist in M2.
+
+This source-reliability ledger is separate from the Walrus trust ledger. An
+`ok` result means only that the link resolves, not that the source supports its
+claim. Quote checks are M1's only support signal; claim-support grading by the
+critic is planned for M2.
 
 ## Evidence in this repo
 

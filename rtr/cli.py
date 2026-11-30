@@ -1,12 +1,14 @@
-"""Command line: ``python -m rtr {ask,replay,trust,proof,amnesia,snapshot,serve}``."""
+"""Command line: ``python -m rtr {ask,replay,trust,proof,amnesia,snapshot,serve,audit,audit-ledger}``."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
 
+from .audit import audit, audit_summary, domain_ledger, ledger_csv
 from . import config, trust
 from .llm import default_seats
 from .memory import JsonlMemory, MirroredMemory, WalrusMemory
@@ -181,6 +183,54 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def _reject_output_overwrite(output: str | Path, inputs: list[str | Path]) -> None:
+    resolved_output = Path(output).resolve()
+    if any(resolved_output == Path(input_path).resolve() for input_path in inputs):
+        raise ValueError("--out must not overwrite an input file")
+
+
+def cmd_audit(args) -> int:
+    protected_inputs: list[str | Path] = list(args.files)
+    if args.cache:
+        protected_inputs.extend((args.cache, f"{args.cache}.texts"))
+    _reject_output_overwrite(args.out, protected_inputs)
+    rows = audit(args.files, cache=args.cache, offline=args.offline)
+    output = Path(args.out)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+    print(audit_summary(rows))
+    return 0
+
+
+def cmd_audit_ledger(args) -> int:
+    if args.out:
+        _reject_output_overwrite(args.out, [args.file])
+    rows = [
+        json.loads(line)
+        for line in Path(args.file).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    ledger = domain_ledger(rows, min_n=args.min_n)
+    if args.out and Path(args.out).suffix.lower() == ".csv":
+        output = ledger_csv(ledger)
+    elif args.out and Path(args.out).suffix.lower() == ".json":
+        output = json.dumps(ledger, indent=2, ensure_ascii=False) + "\n"
+    elif args.out:
+        raise ValueError("--out must end in .csv or .json")
+    else:
+        output = json.dumps(ledger, indent=2, ensure_ascii=False) + "\n"
+    if args.out:
+        output_path = Path(args.out)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(output, encoding="utf-8")
+    else:
+        sys.stdout.write(output)
+    return 0
+
+
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="rtr", description="Round Table Recall")
@@ -209,5 +259,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--replay", action="store_true", help="serve the recorded Mainnet run; no keys, no live ask")
     s.set_defaults(fn=cmd_serve)
+    au = sub.add_parser("audit", help="audit citations in local documents")
+    au.add_argument("files", nargs="+")
+    au.add_argument("--out", required=True, help="write audit rows as JSONL")
+    au.add_argument("--cache", help="reuse URL checks and cached response text")
+    au.add_argument("--offline", action="store_true", help="mark uncached URLs unchecked without fetching")
+    au.set_defaults(fn=cmd_audit)
+    al = sub.add_parser("audit-ledger", help="summarize audit rows by source domain")
+    al.add_argument("file", help="audit JSONL input")
+    al.add_argument("--out", help="write ledger as CSV or JSON based on extension")
+    al.add_argument("--min-n", type=int, default=1)
+    al.set_defaults(fn=cmd_audit_ledger)
     args = p.parse_args(argv)
     return args.fn(args)
