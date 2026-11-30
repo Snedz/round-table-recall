@@ -492,12 +492,18 @@ def test_cached_github_web_404_is_rechecked_online_but_reused_offline(tmp_path, 
     assert cached["via"] == "github-api"
 
 
-def test_cached_github_api_404_is_rechecked_after_token_change(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("initial_status", "expected_status"),
+    [(401, "blocked"), (403, "blocked"), (404, "dead")],
+)
+def test_cached_github_api_failure_is_rechecked_after_token_change(
+    tmp_path, monkeypatch, initial_status, expected_status,
+):
     url = "https://github.com/acme/private/issues/7"
     source = tmp_path / "private-issue.md"
     source.write_text(f"[private issue]({url})", encoding="utf-8")
     cache = tmp_path / "cache.jsonl"
-    statuses = iter([404, 200])
+    statuses = iter([initial_status, 200])
     requests_made = []
     monkeypatch.setattr(audit_module, "_public_http_url", lambda _target: True)
 
@@ -509,9 +515,9 @@ def test_cached_github_api_404_is_rechecked_after_token_change(tmp_path, monkeyp
     monkeypatch.setenv("GITHUB_TOKEN", "first-test-token")
     first = audit([source], cache=cache)
     cached = json.loads(cache.read_text(encoding="utf-8").splitlines()[0])
-    assert first[0]["status"] == "dead"
+    assert first[0]["status"] == expected_status
     assert cached["via"] == "github-api"
-    assert cached["http_status"] == 404
+    assert cached["http_status"] == initial_status
 
     monkeypatch.setenv("GITHUB_TOKEN", "second-test-token")
     second = audit([source], cache=cache)

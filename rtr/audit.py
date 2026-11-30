@@ -439,14 +439,14 @@ def audit(
             cached = cache_records.get(citation.url)
             api_target = github_api_target(citation.url) if github_token else None
             using_github_api = fetch is None and bool(github_token) and api_target is not None
-            recheck_github_404 = (
+            recheck_github_failure = (
                 not offline
                 and bool(github_token)
                 and api_target is not None
                 and cached is not None
-                and cached.get("http_status") == 404
+                and cached.get("http_status") in (401, 403, 404)
             )
-            if cache_file and cached is not None and not recheck_github_404:
+            if cache_file and cached is not None and not recheck_github_failure:
                 cached_result = _read_cached(cache_file, cached)
                 if cached_result is not None:
                     checks[citation.url] = (
