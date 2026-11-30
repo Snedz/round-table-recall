@@ -303,7 +303,7 @@ def _fetch_github(url: str, token: str) -> tuple[int | None, str | None, str]:
         for target in targets:
             if not _public_http_url(target):
                 return None, None, ""
-            with requests.get(target, headers=headers, timeout=15) as response:
+            with requests.get(target, headers=headers, timeout=15, stream=True) as response:
                 if response.status_code != 404:
                     return response.status_code, url, ""
         return 404, url, ""
