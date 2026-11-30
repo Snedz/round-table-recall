@@ -118,7 +118,7 @@ python -m rtr amnesia                        # rebuild the ledger from Walrus al
 python -m rtr serve                          # http://127.0.0.1:8787
 python -m rtr snapshot --last-run preview/replay-run.txt --proof preview/proof-keyless.log --amnesia preview/amnesia.log   # static docs/index.html
 python -m rtr --memory jsonl ask ...         # offline: local memory only
-pytest -q                                    # 55 tests, no network
+pytest -q                                    # offline test suite, no network
 ```
 
 ## Citation audit
@@ -154,6 +154,25 @@ page text, so quote checks are skipped for those links.
 This source-reliability ledger is separate from the Walrus trust ledger. An
 `ok` result means only that the link resolves, not that the source supports its
 claim. Quote checks are a support signal, not claim-support grading.
+
+## Audit-informed source avoidance
+
+Critic memory and link audits are separate signals, and both can tell the table
+which domains to avoid. Critic memory is learned from source scores in past
+rounds; an optional local audit ledger flags domains with at least two dead
+links and an upper confidence bound below 0.5. The table names both sets in
+seat prompts and strips cited URLs from either set before the critic grades.
+
+Pass the JSON output of `audit-ledger --out source-ledger.json` to a run or
+trust report:
+
+```bash
+python -m rtr --memory jsonl ask --audit-ledger source-ledger.json "Why is the sky blue?"
+python -m rtr --memory jsonl trust --audit-ledger source-ledger.json
+```
+
+Audit flags are local inputs, not memories: they are not written to the trust
+ledger or its snapshots.
 
 ## Evidence in this repo
 

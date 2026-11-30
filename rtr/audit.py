@@ -41,7 +41,7 @@ NON_REPO_GITHUB_PATHS = frozenset({
     "site", "readme", "codespaces", "team",
 })
 LEDGER_FIELDS = (
-    "domain", "n", "ok", "dead", "blocked", "error", "unreachable", "unchecked",
+    "domain", "n", "ok", "dead", "dead_urls", "blocked", "error", "unreachable", "unchecked",
     "resolvable_rate", "ci_low", "ci_high", "quotes_checked", "quotes_found",
 )
 
@@ -528,6 +528,7 @@ def domain_ledger(rows: list[dict], min_n: int = 1) -> list[dict]:
     grouped: dict[str, dict] = defaultdict(lambda: {
         **{status: 0 for status in STATUSES},
         "total": 0,
+        "dead_urls_seen": set(),
         "quotes_checked": 0,
         "quotes_found": 0,
     })
@@ -537,6 +538,9 @@ def domain_ledger(rows: list[dict], min_n: int = 1) -> list[dict]:
         status = row.get("status")
         if status in STATUSES:
             counts[status] += 1
+        url = row.get("url")
+        if status == "dead" and isinstance(url, str) and url:
+            counts["dead_urls_seen"].add(url)
         quote_found = row.get("quote_found")
         if quote_found is not None:
             counts["quotes_checked"] += 1
@@ -556,6 +560,7 @@ def domain_ledger(rows: list[dict], min_n: int = 1) -> list[dict]:
             "n": n,
             "ok": counts["ok"],
             "dead": counts["dead"],
+            "dead_urls": len(counts["dead_urls_seen"]),
             "blocked": counts["blocked"],
             "error": counts["error"],
             "unreachable": counts["unreachable"],
