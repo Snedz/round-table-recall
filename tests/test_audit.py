@@ -217,6 +217,45 @@ def test_github_api_fetch_tries_slash_ref_candidates_until_not_404(tmp_path, mon
     ]
 
 
+def test_github_file_api_fetch_requests_raw_content_and_closes_response(monkeypatch):
+    response_state = {"closed": False}
+    request_headers = []
+
+    class Response:
+        status_code = 200
+        url = "https://api.github.com/repos/acme/widget/contents/src/large.bin?ref=main"
+
+        @property
+        def content(self):
+            raise AssertionError("file contents must not be read")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            response_state["closed"] = True
+
+    def get(_target, **kwargs):
+        request_headers.append(kwargs["headers"])
+        return Response()
+
+    monkeypatch.setattr(audit_module, "_public_http_url", lambda _target: True)
+    monkeypatch.setattr(audit_module.requests, "get", get)
+
+    result = audit_module._fetch_github(
+        "https://github.com/acme/widget/blob/main/src/large.bin",
+        "test-token",
+    )
+
+    assert result == (
+        200,
+        "https://github.com/acme/widget/blob/main/src/large.bin",
+        "",
+    )
+    assert request_headers[0]["Accept"] == "application/vnd.github.raw+json"
+    assert response_state["closed"]
+
+
 def test_non_repo_github_pages_use_web_fetch_with_token(tmp_path, monkeypatch):
     reserved_paths = [
         "topics", "orgs", "users", "sponsors", "marketplace", "features", "collections",

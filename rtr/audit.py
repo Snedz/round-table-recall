@@ -288,9 +288,15 @@ def _fetch_github(url: str, token: str) -> tuple[int | None, str | None, str]:
     targets = github_api_targets(url)
     if not targets:
         return None, None, ""
+    path_parts = [part for part in urlsplit(url).path.split("/") if part]
+    is_file_path = len(path_parts) >= 5 and path_parts[2] == "blob"
     headers = {
         "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
+        "Accept": (
+            "application/vnd.github.raw+json"
+            if is_file_path
+            else "application/vnd.github+json"
+        ),
         "X-GitHub-Api-Version": "2022-11-28",
     }
     try:
