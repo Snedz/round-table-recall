@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
-from urllib.parse import quote, unquote, urldefrag, urlencode, urljoin, urlsplit
+from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
 
 import requests
 
@@ -546,7 +546,7 @@ def domain_ledger(rows: list[dict], min_n: int = 1) -> list[dict]:
             counts[status] += 1
         url = row.get("url")
         if status == "dead" and isinstance(url, str) and url:
-            counts["dead_urls_seen"].add(urldefrag(url).url)
+            counts["dead_urls_seen"].add(url.split("#", 1)[0])
         quote_found = row.get("quote_found")
         if quote_found is not None:
             counts["quotes_checked"] += 1
