@@ -217,6 +217,45 @@ def test_github_api_fetch_tries_slash_ref_candidates_until_not_404(tmp_path, mon
     ]
 
 
+def test_github_file_api_fetch_requests_raw_content_and_closes_response(monkeypatch):
+    response_state = {"closed": False}
+    request_headers = []
+
+    class Response:
+        status_code = 200
+        url = "https://api.github.com/repos/acme/widget/contents/src/large.bin?ref=main"
+
+        @property
+        def content(self):
+            raise AssertionError("file contents must not be read")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            response_state["closed"] = True
+
+    def get(_target, **kwargs):
+        request_headers.append(kwargs["headers"])
+        return Response()
+
+    monkeypatch.setattr(audit_module, "_public_http_url", lambda _target: True)
+    monkeypatch.setattr(audit_module.requests, "get", get)
+
+    result = audit_module._fetch_github(
+        "https://github.com/acme/widget/blob/main/src/large.bin",
+        "test-token",
+    )
+
+    assert result == (
+        200,
+        "https://github.com/acme/widget/blob/main/src/large.bin",
+        "",
+    )
+    assert request_headers[0]["Accept"] == "application/vnd.github.raw+json"
+    assert response_state["closed"]
+
+
 def test_non_repo_github_pages_use_web_fetch_with_token(tmp_path, monkeypatch):
     reserved_paths = [
         "topics", "orgs", "users", "sponsors", "marketplace", "features", "collections",
@@ -492,12 +531,18 @@ def test_cached_github_web_404_is_rechecked_online_but_reused_offline(tmp_path, 
     assert cached["via"] == "github-api"
 
 
-def test_cached_github_api_404_is_rechecked_after_token_change(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("initial_status", "expected_status"),
+    [(401, "blocked"), (403, "blocked"), (404, "dead")],
+)
+def test_cached_github_api_failure_is_rechecked_after_token_change(
+    tmp_path, monkeypatch, initial_status, expected_status,
+):
     url = "https://github.com/acme/private/issues/7"
     source = tmp_path / "private-issue.md"
     source.write_text(f"[private issue]({url})", encoding="utf-8")
     cache = tmp_path / "cache.jsonl"
-    statuses = iter([404, 200])
+    statuses = iter([initial_status, 200])
     requests_made = []
     monkeypatch.setattr(audit_module, "_public_http_url", lambda _target: True)
 
@@ -509,9 +554,9 @@ def test_cached_github_api_404_is_rechecked_after_token_change(tmp_path, monkeyp
     monkeypatch.setenv("GITHUB_TOKEN", "first-test-token")
     first = audit([source], cache=cache)
     cached = json.loads(cache.read_text(encoding="utf-8").splitlines()[0])
-    assert first[0]["status"] == "dead"
+    assert first[0]["status"] == expected_status
     assert cached["via"] == "github-api"
-    assert cached["http_status"] == 404
+    assert cached["http_status"] == initial_status
 
     monkeypatch.setenv("GITHUB_TOKEN", "second-test-token")
     second = audit([source], cache=cache)
@@ -925,6 +970,16 @@ def test_domain_ledger_and_trust_use_distinct_dead_urls():
     assert audit_distrusted([two_urls]) == [
         AuditFlag("two.example", 0, 4, 2, two_urls["ci_high"])
     ]
+
+    fragmented = domain_ledger([
+        {"domain": "fragment.example", "url": url, "status": "dead"}
+        for url in (
+            "https://fragment.example/page#a",
+            "https://fragment.example/page#b",
+        )
+    ])[0]
+    assert fragmented["dead_urls"] == 1
+    assert audit_distrusted([fragmented]) == []
 
     legacy = {"domain": "legacy.example", "ok": 0, "dead": 2, "ci_high": 0.1}
     assert audit_distrusted([legacy]) == [

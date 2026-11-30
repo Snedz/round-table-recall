@@ -288,16 +288,22 @@ def _fetch_github(url: str, token: str) -> tuple[int | None, str | None, str]:
     targets = github_api_targets(url)
     if not targets:
         return None, None, ""
+    path_parts = [part for part in urlsplit(url).path.split("/") if part]
+    is_file_path = len(path_parts) >= 5 and path_parts[2] == "blob"
     headers = {
         "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
+        "Accept": (
+            "application/vnd.github.raw+json"
+            if is_file_path
+            else "application/vnd.github+json"
+        ),
         "X-GitHub-Api-Version": "2022-11-28",
     }
     try:
         for target in targets:
             if not _public_http_url(target):
                 return None, None, ""
-            with requests.get(target, headers=headers, timeout=15) as response:
+            with requests.get(target, headers=headers, timeout=15, stream=True) as response:
                 if response.status_code != 404:
                     return response.status_code, url, ""
         return 404, url, ""
@@ -439,14 +445,14 @@ def audit(
             cached = cache_records.get(citation.url)
             api_target = github_api_target(citation.url) if github_token else None
             using_github_api = fetch is None and bool(github_token) and api_target is not None
-            recheck_github_404 = (
+            recheck_github_failure = (
                 not offline
                 and bool(github_token)
                 and api_target is not None
                 and cached is not None
-                and cached.get("http_status") == 404
+                and cached.get("http_status") in (401, 403, 404)
             )
-            if cache_file and cached is not None and not recheck_github_404:
+            if cache_file and cached is not None and not recheck_github_failure:
                 cached_result = _read_cached(cache_file, cached)
                 if cached_result is not None:
                     checks[citation.url] = (
@@ -540,7 +546,7 @@ def domain_ledger(rows: list[dict], min_n: int = 1) -> list[dict]:
             counts[status] += 1
         url = row.get("url")
         if status == "dead" and isinstance(url, str) and url:
-            counts["dead_urls_seen"].add(url)
+            counts["dead_urls_seen"].add(url.split("#", 1)[0])
         quote_found = row.get("quote_found")
         if quote_found is not None:
             counts["quotes_checked"] += 1
