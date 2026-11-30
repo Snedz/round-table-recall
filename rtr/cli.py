@@ -1,4 +1,4 @@
-"""Command line: ``python -m rtr {ask,replay,trust,proof,amnesia,snapshot,serve,audit,audit-ledger}``."""
+"""Command line: ``python -m rtr {ask,replay,trust,proof,amnesia,snapshot,serve,audit,audit-ledger,audit-page}``."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from .audit import audit, audit_summary, domain_ledger, ledger_csv
+from .audit import audit, audit_summary, domain_ledger, ledger_csv, render_audit_page
 from . import config, trust
 from .llm import default_seats
 from .memory import JsonlMemory, MirroredMemory, WalrusMemory
@@ -231,6 +231,21 @@ def cmd_audit_ledger(args) -> int:
     return 0
 
 
+def cmd_audit_page(args) -> int:
+    _reject_output_overwrite(args.out, [args.file])
+    ledger = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    page = render_audit_page(
+        ledger,
+        title=args.title,
+        min_n=args.min_n,
+        generated=args.generated,
+    )
+    output = Path(args.out)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(page, encoding="utf-8")
+    return 0
+
+
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="rtr", description="Round Table Recall")
@@ -270,5 +285,12 @@ def main(argv: list[str] | None = None) -> int:
     al.add_argument("--out", help="write ledger as CSV or JSON based on extension")
     al.add_argument("--min-n", type=int, default=1)
     al.set_defaults(fn=cmd_audit_ledger)
+    ap = sub.add_parser("audit-page", help="render a static source-reliability page from ledger JSON")
+    ap.add_argument("file", help="domain-ledger JSON input")
+    ap.add_argument("--out", required=True, help="write the static HTML page")
+    ap.add_argument("--title", default="Round Table Recall source reliability")
+    ap.add_argument("--min-n", type=int, default=5)
+    ap.add_argument("--generated", help="include a generated-at timestamp")
+    ap.set_defaults(fn=cmd_audit_page)
     args = p.parse_args(argv)
     return args.fn(args)
