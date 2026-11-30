@@ -926,6 +926,16 @@ def test_domain_ledger_and_trust_use_distinct_dead_urls():
         AuditFlag("two.example", 0, 4, 2, two_urls["ci_high"])
     ]
 
+    fragmented = domain_ledger([
+        {"domain": "fragment.example", "url": url, "status": "dead"}
+        for url in (
+            "https://fragment.example/page#a",
+            "https://fragment.example/page#b",
+        )
+    ])[0]
+    assert fragmented["dead_urls"] == 1
+    assert audit_distrusted([fragmented]) == []
+
     legacy = {"domain": "legacy.example", "ok": 0, "dead": 2, "ci_high": 0.1}
     assert audit_distrusted([legacy]) == [
         AuditFlag("legacy.example", 0, 2, 2, 0.1)
